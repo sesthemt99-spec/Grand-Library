@@ -326,6 +326,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
   String? _bypassKey;
   bool get _bypassOnce => _bypassKey != null && _bypassKey == historyKey(_url);
   int _blockedCount = 0;
+
+  /// 최근에 막은 것 (⋮ > 막은 기록). 무엇이 막혔고 무엇이 안 막혔는지 확인용
+  final List<(DateTime, String)> _blockLog = [];
+  void _log(String what) {
+    _blockLog.insert(0, (DateTime.now(), what));
+    if (_blockLog.length > 50) _blockLog.removeLast();
+  }
   final _guard = RedirectGuard();
   String _lastGoodUrl = '';
   String? _appliedSig;
@@ -352,6 +359,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
     );
     if (block) {
       _blockedCount++;
+      _log('알림창(${kind.name}) 막음: '
+          '${message.trim().isEmpty ? '(빈 메시지)' : message.trim()}'
+          '${frameUrl == null ? '' : ' · ${frameUrl.host}'}');
       if (mounted) {
         final shown = message.trim().isEmpty
             ? '(빈 메시지)'
@@ -365,7 +375,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
             content: Text('대화상자를 막았어요: $shown'),
             action: SnackBarAction(
               label: '이 페이지 허용',
-              onPressed: () => _dialogAllowKey = historyKey(_url),
+              onPressed: () {
+                _dialogAllowKey = historyKey(_url);
+                _onAdblockChanged(); // 페이지 안 막기도 바로 풀기
+              },
             ),
           ));
       }
@@ -414,11 +427,41 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return null;
   }
 
+  Future<void> _showBlockLog() => showModalBottomSheet(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (ctx) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.6,
+          builder: (ctx, scroll) => ListView(controller: scroll, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                '지금 설정: ${_policyFor(_url).level.label} 단계 · 알림창 '
+                '${AdBlockStore.instance.config.dialogMode.label}'
+                '${_bypassOnce ? ' · 이 페이지 일시 우회 중' : ''}'
+                '${_dialogAllowKey == historyKey(_url) ? ' · 이 페이지 알림창 허용 중' : ''}',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+            ),
+            for (final (t, what) in _blockLog)
+              ListTile(
+                dense: true,
+                leading: Text(
+                    '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}'),
+                title: Text(what),
+              ),
+          ]),
+        ),
+      );
+
   Future<void> _cleanPopupsNow() async {
     final r = await _c
         ?.evaluateJavascript(source: popupCleanerJs(aggressive: true))
         .catchError((_) => null);
     final n = (r is num) ? r.toInt() : 0;
+    if (n > 0) _log('가운데 팝업 레이어 $n개 치움 (직접)');
     _toast(n > 0 ? '가운데 팝업 $n개를 치웠어요.' : '치울 팝업 레이어를 찾지 못했어요.');
   }
 
@@ -456,6 +499,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
               title: const Text('이 페이지 허용 취소'),
               onTap: () {
                 _dialogAllowKey = null;
+                _onAdblockChanged();
                 Navigator.pop(ctx);
               },
             ),
@@ -479,29 +523,61 @@ class _ViewerScreenState extends State<ViewerScreen> {
       ];
 
   /// 페이지 주소에 맞게 웹뷰의 차단 목록 · 넣을 스크립트를 바꿔요 (바뀐 경우만)
+  /// 이 페이지에서 alert · confirm · prompt를 페이지 안에서부터 막을지
+  bool _guardDialogs(String url) =>
+      _dialogAllowKey != historyKey(url) &&
+      pageBlocksAllDialogs(
+          _policyFor(url), AdBlockStore.instance.config.dialogMode);
+
+  /// 페이지에 넣을 광고 차단 스크립트들 (다음에 열리는 페이지부터 · 모든 프레임 포함)
+  List<UserScript> _adblockScripts(String url) {
+    final p = _policyFor(url);
+    return [
+      if (p.active)
+        UserScript(
+          groupName: _adblockGroup,
+          source: adblockPageJs(p),
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+        ),
+      // '모두 막기': 페이지 스크립트가 실행되기 전에, iframe까지 alert/confirm/prompt 막기
+      if (_guardDialogs(url))
+        UserScript(
+          groupName: _adblockGroup,
+          source: dialogGuardJs(block: true),
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          forMainFrameOnly: false,
+        ),
+    ];
+  }
+
+  /// 설정 서명: 이 중 하나라도 바뀌면 웹뷰에 다시 적용 (우회 강도 · 차단 목록 ·
+  /// 숨김 선택자 · 알림창 모드 · 이 페이지 허용)
+  String _policySig(String url) {
+    final p = _policyFor(url);
+    return [
+      p.level.name,
+      p.blocks.join(','),
+      p.selectors.join(','),
+      AdBlockStore.instance.config.dialogMode.name,
+      _guardDialogs(url),
+    ].join('|');
+  }
+
   Future<void> _applyPolicy(String url) async {
     final c = _c;
     if (c == null) return;
-    final p = _policyFor(url);
-    final sig = '${p.level.name}|${p.blocks.join(',')}|${p.selectors.join(',')}';
+    final sig = _policySig(url);
     if (sig == _appliedSig) return;
     _appliedSig = sig;
     try {
       final st = await c.getSettings();
       if (st != null) {
-        st.contentBlockers = _blockersFor(p);
+        st.contentBlockers = _blockersFor(_policyFor(url));
         await c.setSettings(settings: st);
       }
       await c.removeUserScriptsByGroupName(groupName: _adblockGroup);
-      if (p.active) {
-        await c.addUserScript(
-          userScript: UserScript(
-            groupName: _adblockGroup,
-            source: adblockPageJs(p),
-            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
-          ),
-        );
-      }
+      final scripts = _adblockScripts(url);
+      if (scripts.isNotEmpty) await c.addUserScripts(userScripts: scripts);
     } catch (_) {
       _appliedSig = null; // 다음에 다시 시도
     }
@@ -511,6 +587,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
   void _applyPageAdblock() {
     _c
         ?.evaluateJavascript(source: adblockPageJs(_policyFor(_url)))
+        .catchError((_) => null);
+    // 지금 페이지(메인 프레임)의 alert/confirm/prompt 막기 · 되돌리기도 바로
+    _c
+        ?.evaluateJavascript(source: dialogGuardJs(block: _guardDialogs(_url)))
         .catchError((_) => null);
   }
 
@@ -524,6 +604,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   /// 막은 것을 알리고, 필요하면 '열기'로 한 번 허용
   void _notifyBlocked(String msg, {VoidCallback? open}) {
     _blockedCount++;
+    _log(msg);
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -983,6 +1064,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
         await _pickDialogMode();
       case 'cleanpopups':
         await _cleanPopupsNow();
+      case 'blocklog':
+        await _showBlockLog();
       case 'adrules':
         await showAdblockRulesSheet(context, _url);
       case 'turn':
@@ -1068,6 +1151,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
               checked: _bypassOnce,
               enabled: _bypassOnce || _policyFor(_url).active,
               child: const Text('일시 우회 (이 페이지만 차단 끄기)'),
+            ),
+            PopupMenuItem(
+              value: 'blocklog',
+              enabled: _blockLog.isNotEmpty,
+              child: Text('막은 기록 (${_blockLog.length})'),
             ),
             PopupMenuItem(
               value: 'cleanpopups',
@@ -1194,9 +1282,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
                         source: _tapZoneJs,
                         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
                       ),
+                      // 첫 페이지부터 광고 차단 · 알림창 막기 (설정은 뒤에서 바뀌면 다시 적용)
+                      ..._adblockScripts(_startUrl),
                     ]),
                     onWebViewCreated: (c) {
                       _c = c;
+                      // 처음 넣은 스크립트와 같은 설정이면 다시 넣지 않도록 서명 기록
+                      _appliedSig = _policySig(_startUrl);
                       c.addJavaScriptHandler(
                         handlerName: 'toonhubTap',
                         callback: (args) => _onPageTap(args),

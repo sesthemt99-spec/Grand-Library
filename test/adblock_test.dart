@@ -298,4 +298,41 @@ void main() {
     expect(const AdBlockConfig().policyFor(page).selectors,
         containsAll(['[class~="ad-popup"]', '[id^="ad_layer"]']));
   });
+
+  group('알림창 \'모두 막기\' — 네이티브 + 페이지 안 이중 차단', () {
+    final strong =
+        const AdBlockConfig(level: BypassLevel.strong).policyFor(page);
+    test('모두 막기는 보통 안내도 막음 (네이티브 처리기)', () {
+      for (final kind in JsDialogKind.values) {
+        expect(
+            shouldBlockDialog(
+                kind: kind,
+                message: '로그인이 필요합니다',
+                frameUrl: page,
+                pageUrl: page,
+                isMainFrame: true,
+                policy: strong,
+                mode: DialogMode.all,
+                recentCount: 1),
+            isTrue,
+            reason: kind.name);
+      }
+    });
+    test('페이지 안 막기 스크립트는 모두 막기 + 차단 켜진 페이지에서만', () {
+      expect(pageBlocksAllDialogs(strong, DialogMode.all), isTrue);
+      expect(pageBlocksAllDialogs(strong, DialogMode.smart), isFalse);
+      expect(pageBlocksAllDialogs(BlockPolicy.none, DialogMode.all), isFalse);
+      final on = dialogGuardJs(block: true);
+      expect(on, contains('window.confirm = function(){ return false; }'));
+      expect(on, contains('window.prompt = function(){ return null; }'));
+      expect(on, endsWith('})(true)\n'));
+      expect(dialogGuardJs(block: false), contains('window.confirm = o.c'));
+    });
+    test('가운데 레이어 찾기는 깊이와 상관없이 (elementsFromPoint)', () {
+      final js = popupCleanerJs();
+      expect(js, contains('elementsFromPoint'));
+      expect(js, contains("dialog[open]"));
+      expect(js, contains("el.tagName === 'IFRAME' && foreign(el.src)"));
+    });
+  });
 }
