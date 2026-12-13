@@ -14,8 +14,8 @@ dependencies:
   url_launcher: ^6.3.0
   # --- 읽기 보조 기능 (모두 BSD/MIT 계열) ---
   archive: ^4.0.0        # ZIP/CBZ 열기 (MIT)
-  file_picker: ^8.1.2    # 폴더·파일 고르기 (MIT)
-  wakelock_plus: ^1.2.8  # 화면 꺼짐 방지 (BSD-3)
+  file_picker: ^13.6.1   # 폴더·파일 고르기 (MIT)
+  wakelock_plus: ^1.8.2  # 화면 꺼짐 방지 (BSD-3)
   crypto: ^3.0.5         # PIN 해시 (BSD-3)
   path: ^1.9.0           # 경로 처리 (BSD-3)
 
