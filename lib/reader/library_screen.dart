@@ -27,16 +27,28 @@ class LibraryPage extends StatelessWidget {
   }
 
   static Future<void> pickFile(BuildContext context) async {
-    final r = await FilePicker.platform.pickFiles(
+    final f = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: ['zip', 'cbz'],
     );
-    final path = r?.files.single.path;
-    if (path != null && context.mounted) await openPath(context, path);
+    if (f == null) return;
+    // 안드로이드 저장소 선택기는 content:// 주소를 주기도 해서,
+    // 그럴 땐 앱 캐시에 복사해 둔 뒤 엽니다.
+    var path = f.path;
+    if (path == null) {
+      final dir = await Directory('${Directory.systemTemp.path}/picked')
+          .create(recursive: true);
+      final copy = File(p.join(dir.path, f.name));
+      final sink = copy.openWrite();
+      await sink.addStream(f.readAsByteStream());
+      await sink.close();
+      path = copy.path;
+    }
+    if (context.mounted) await openPath(context, path);
   }
 
   static Future<void> pickFolder(BuildContext context) async {
-    final path = await FilePicker.platform.getDirectoryPath();
+    final path = await FilePicker.getDirectoryPath();
     if (path != null && context.mounted) await openPath(context, path);
   }
 
