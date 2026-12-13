@@ -23,7 +23,7 @@ class _HomeScreenState extends State<HomeScreen> {
     (Icons.grid_view_outlined, Icons.grid_view, '서비스'),
     (Icons.bookmark_border, Icons.bookmark, '책갈피'),
     (Icons.history_outlined, Icons.history, '최근 기록'),
-    (Icons.folder_outlined, Icons.folder, '내 파일'),
+    (Icons.collections_bookmark_outlined, Icons.collections_bookmark, '서재'),
   ];
 
   void _open(Site site, String url) {

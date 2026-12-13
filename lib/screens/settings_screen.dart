@@ -1,4 +1,11 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
+import '../reader/library_store.dart';
 
 import '../reader/reader_settings.dart';
 import '../security/app_lock.dart';
@@ -15,7 +22,7 @@ class SettingsScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('설정')),
       body: ListenableBuilder(
-        listenable: Listenable.merge([s, store]),
+        listenable: Listenable.merge([s, store, LibraryStore.instance]),
         builder: (context, _) => ListView(children: [
           const _Header('화면'),
           ListTile(
@@ -121,6 +128,19 @@ class SettingsScreen extends StatelessWidget {
             ),
           const _Header('데이터'),
           ListTile(
+            leading: const Icon(Icons.upload_file),
+            title: const Text('서재 백업 내보내기'),
+            subtitle: Text('책 ${LibraryStore.instance.length}권의 제목·태그·즐겨찾기·이어보기 쪽 '
+                '(만화 파일은 포함하지 않아요)'),
+            onTap: () => _exportBackup(context),
+          ),
+          ListTile(
+            leading: const Icon(Icons.download_for_offline_outlined),
+            title: const Text('서재 백업 가져오기'),
+            subtitle: const Text('같은 파일 경로의 책은 백업 내용으로 바뀌어요'),
+            onTap: () => _importBackup(context),
+          ),
+          ListTile(
             leading: const Icon(Icons.delete_sweep_outlined),
             title: const Text('최근 기록 모두 지우기'),
             onTap: store.clearHistory,
@@ -142,6 +162,43 @@ class SettingsScreen extends StatelessWidget {
         ]),
       ),
     );
+  }
+}
+
+Future<void> _exportBackup(BuildContext context) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final json = LibraryStore.instance.exportJson();
+  final d = DateTime.now();
+  final name = 'toonhub-library-'
+      '${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}.json';
+  try {
+    final uri = await FilePicker.saveFile(
+      fileName: name,
+      bytes: Uint8List.fromList(utf8.encode(json)),
+      mimeType: 'application/json',
+      allowedExtensions: ['json'],
+    );
+    if (uri != null) {
+      messenger.showSnackBar(const SnackBar(content: Text('백업을 저장했어요.')));
+    }
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('저장하지 못했어요: $e')));
+  }
+}
+
+Future<void> _importBackup(BuildContext context) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final f = await FilePicker.pickFile(
+        type: FileType.custom, allowedExtensions: ['json']);
+    if (f == null) return;
+    final text = f.path != null
+        ? await File(f.path!).readAsString()
+        : utf8.decode(await f.readAsBytes());
+    final n = LibraryStore.instance.importJson(text);
+    messenger.showSnackBar(SnackBar(content: Text('책 $n권을 가져왔어요.')));
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('가져오지 못했어요: $e')));
   }
 }
 

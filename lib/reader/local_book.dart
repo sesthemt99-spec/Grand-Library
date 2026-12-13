@@ -17,12 +17,12 @@ class LocalBook {
     '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif'
   };
 
-  static bool _isImage(String name) =>
+  static bool isImage(String name) =>
       _imageExt.contains(p.extension(name).toLowerCase()) &&
       !p.basename(name).startsWith('.');
 
   /// '1.jpg, 2.jpg, 10.jpg'를 사람이 기대하는 순서로 정렬
-  static int _natural(String a, String b) {
+  static int naturalCompare(String a, String b) {
     final re = RegExp(r'(\d+)|(\D+)');
     final ma = re.allMatches(a.toLowerCase()).toList();
     final mb = re.allMatches(b.toLowerCase()).toList();
@@ -41,9 +41,9 @@ class LocalBook {
       final files = Directory(path)
           .listSync()
           .whereType<File>()
-          .where((f) => _isImage(f.path))
+          .where((f) => isImage(f.path))
           .toList()
-        ..sort((a, b) => _natural(a.path, b.path));
+        ..sort((a, b) => naturalCompare(a.path, b.path));
       return LocalBook(path, p.basename(path),
           [for (final f in files) BookPage.file(f)]);
     }
@@ -54,9 +54,9 @@ class LocalBook {
       try {
         final archive = ZipDecoder().decodeStream(input);
         final entries = archive.files
-            .where((e) => e.isFile && _isImage(e.name))
+            .where((e) => e.isFile && isImage(e.name))
             .toList()
-          ..sort((a, b) => _natural(a.name, b.name));
+          ..sort((a, b) => naturalCompare(a.name, b.name));
         final pages = [
           for (final e in entries) BookPage.memory(e.readBytes()!)
         ];

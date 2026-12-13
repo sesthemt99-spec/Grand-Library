@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'reader/library_store.dart';
 import 'reader/reader_settings.dart';
 import 'screens/home_screen.dart';
 import 'security/app_lock.dart';
@@ -10,6 +11,7 @@ Future<void> main() async {
   final store = AppStore();
   await store.load();
   await ReaderSettings.instance.load();
+  await LibraryStore.instance.load();
   runApp(ToonHubApp(store: store));
 }
 
