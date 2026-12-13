@@ -4,6 +4,30 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 자동 넘기기 방향: 앞장(다음 쪽) / 뒷장(이전 쪽)
+enum AutoTurnDirection { forward, backward }
+
+/// 자동 넘기기 간격 프리셋 (초)
+const autoTurnPresets = <int>[2, 3, 5, 8, 10, 15, 20, 30, 60];
+
+/// 자동 넘기기에서 다음에 갈 쪽. null이면 멈춤.
+/// - 앞장: 마지막 쪽에 닿으면 반복이면 첫 쪽으로, 아니면 멈춤
+/// - 뒷장: 첫 쪽에 닿으면 반복이면 마지막 쪽으로, 아니면 멈춤
+int? nextAutoTurnPage({
+  required int current,
+  required int count,
+  required AutoTurnDirection direction,
+  required bool loop,
+}) {
+  if (count <= 1) return null;
+  if (direction == AutoTurnDirection.forward) {
+    if (current < count - 1) return current + 1;
+    return loop ? 0 : null;
+  }
+  if (current > 0) return current - 1;
+  return loop ? count - 1 : null;
+}
+
 /// 페이지를 넘기는 방식
 enum ReadMode { paged, vertical }
 
@@ -31,6 +55,15 @@ class ReaderSettings extends ChangeNotifier {
   bool warmFilter = false; // 블루라이트 줄이기(주황빛)
   double autoScrollSpeed = 60; // px/초 (웹 뷰어 · 세로 모드)
 
+  // ----- 자동 넘기기 (이미지 뷰어) -----
+  AutoTurnDirection autoTurnDirection = AutoTurnDirection.forward;
+  int autoTurnSeconds = 5;
+  bool autoTurnLoop = false; // 끝(처음)에 닿으면 반복할지
+
+  // ----- 웹 뷰어 -----
+  /// true(기본): 뒤로가기를 누르면 페이지 기록을 되감지 않고 바로 뷰어를 닫음
+  bool backClosesViewer = true;
+
   // ----- 앱 잠금 -----
   String? _pinHash;
   bool get appLockEnabled => _pinHash != null;
@@ -46,6 +79,12 @@ class ReaderSettings extends ChangeNotifier {
     nightFilter = _p.getDouble('reader.nightFilter') ?? 0.0;
     warmFilter = _p.getBool('reader.warmFilter') ?? false;
     autoScrollSpeed = _p.getDouble('reader.autoScrollSpeed') ?? 60;
+    autoTurnDirection = AutoTurnDirection.values[
+        (_p.getInt('reader.autoTurnDirection') ?? 0)
+            .clamp(0, AutoTurnDirection.values.length - 1)];
+    autoTurnSeconds = (_p.getInt('reader.autoTurnSeconds') ?? 5).clamp(1, 120);
+    autoTurnLoop = _p.getBool('reader.autoTurnLoop') ?? false;
+    backClosesViewer = _p.getBool('reader.backClosesViewer') ?? true;
     _pinHash = _p.getString('reader.pinHash');
   }
 
@@ -60,6 +99,10 @@ class ReaderSettings extends ChangeNotifier {
     _p.setDouble('reader.nightFilter', nightFilter);
     _p.setBool('reader.warmFilter', warmFilter);
     _p.setDouble('reader.autoScrollSpeed', autoScrollSpeed);
+    _p.setInt('reader.autoTurnDirection', autoTurnDirection.index);
+    _p.setInt('reader.autoTurnSeconds', autoTurnSeconds);
+    _p.setBool('reader.autoTurnLoop', autoTurnLoop);
+    _p.setBool('reader.backClosesViewer', backClosesViewer);
     notifyListeners();
   }
 

@@ -9,6 +9,7 @@ import 'library_store.dart';
 import 'local_book.dart';
 import 'reader_screen.dart';
 import 'reader_settings.dart';
+import 'tag_editor.dart';
 
 /// 폴더 선택 결과(Uri)를 파일 경로로 바꿉니다.
 /// - PC·iOS: file:// 주소 → 그대로 경로
@@ -98,8 +99,12 @@ class LibraryPage extends StatefulWidget {
 class _LibraryPageState extends State<LibraryPage> {
   final lib = LibraryStore.instance;
   final _search = TextEditingController();
+  final _focus = FocusNode();
   bool _favOnly = false;
-  LibrarySort _sort = LibrarySort.recentRead;
+
+  /// 여러 권 선택 모드 (길게 눌러 시작)
+  final Set<String> _selected = {};
+  bool get _selecting => _selected.isNotEmpty;
 
   @override
   void dispose() {
@@ -108,12 +113,18 @@ class _LibraryPageState extends State<LibraryPage> {
     super.dispose();
   }
 
-  void _addTagToSearch(String tag) {
-    final cur = _search.text.trim();
-    final token = 'tag:$tag';
-    if (cur.split(RegExp(r'\s+')).contains(token)) return;
-    _search.text = cur.isEmpty ? token : '$cur $token';
-  }
+  // ---------- 검색창 ← 칩 ----------
+  void _setSearch(String text) => _search.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+
+  void _searchTag(String tag, {bool exclude = false}) =>
+      _setSearch(LibraryQuery.applyTag(_search.text, tag, exclude: exclude));
+
+  void _toggleSelect(String path) => setState(() {
+        _selected.contains(path) ? _selected.remove(path) : _selected.add(path);
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -133,17 +144,27 @@ class _LibraryPageState extends State<LibraryPage> {
           );
         }
         final books = lib.query(
-            search: _search.text, favoritesOnly: _favOnly, sort: _sort);
+            search: _search.text, favoritesOnly: _favOnly, sort: lib.sort);
+        // 사라진 책은 선택에서도 뺍니다
+        _selected.removeWhere((p) => lib[p] == null);
+
         return Column(children: [
-          _searchBar(),
-          _filterRow(),
-          if (lib.favoriteTags.isNotEmpty) _favoriteTagRow(),
+          if (_selecting) _selectionBar(books) else _searchBar(),
+          if (!_selecting) _chipRow(),
+          _controlBar(books.length),
+          const Divider(height: 1),
           Expanded(
             child: books.isEmpty
                 ? Center(
-                    child: Text(_search.text.trim().isEmpty
-                        ? '즐겨찾기한 책이 없어요.'
-                        : '"${_search.text.trim()}"에 맞는 책이 없어요.'),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        _search.text.trim().isEmpty
+                            ? '즐겨찾기한 책이 없어요.'
+                            : '"${_search.text.trim()}"에 맞는 책이 없어요.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
                   )
                 : ListView.builder(
                     padding: const EdgeInsets.only(bottom: 88),
@@ -156,258 +177,374 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  // ---------- 검색창 + 태그 자동완성 ----------
+  // ---------- 1줄: 검색창 ----------
   Widget _searchBar() => Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-        child: RawAutocomplete<String>(
-          textEditingController: _search,
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+        child: TextField(
+          controller: _search,
           focusNode: _focus,
-          optionsBuilder: (v) => lib.suggestTags(v.text),
-          onSelected: (t) {
-            // 입력 중이던 마지막 단어를 태그 검색어로 바꿉니다.
-            final words = _search.text.trimRight().split(RegExp(r'\s+'));
-            final neg = words.isNotEmpty && words.last.startsWith('-');
-            if (words.isNotEmpty) words.removeLast();
-            words.add('${neg ? '-' : ''}tag:$t');
-            final text = '${words.where((w) => w.isNotEmpty).join(' ')} ';
-            _search.value = TextEditingValue(
-              text: text,
-              selection: TextSelection.collapsed(offset: text.length),
-            );
-          },
-          fieldViewBuilder: (context, controller, focus, onSubmit) => TextField(
-            controller: controller,
-            focusNode: focus,
-            decoration: InputDecoration(
-              hintText: '제목 또는 tag:태그  -tag:제외할태그',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: controller.text.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: controller.clear,
-                    ),
-              border: const OutlineInputBorder(),
-              isDense: true,
-            ),
-          ),
-          optionsViewBuilder: (context, onSelected, options) => Align(
-            alignment: Alignment.topLeft,
-            child: Material(
-              elevation: 4,
-              borderRadius: BorderRadius.circular(8),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 240, maxWidth: 360),
-                child: ListView(
-                  padding: EdgeInsets.zero,
-                  shrinkWrap: true,
-                  children: [
-                    for (final t in options)
-                      ListTile(
-                        dense: true,
-                        leading: const Icon(Icons.sell_outlined, size: 18),
-                        title: Text(t),
-                        onTap: () => onSelected(t),
-                      ),
-                  ],
-                ),
-              ),
-            ),
+          decoration: InputDecoration(
+            hintText: '제목 또는 tag:태그  -tag:제외할태그',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _search.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: '검색어 지우기',
+                    icon: const Icon(Icons.clear),
+                    onPressed: _search.clear,
+                  ),
+            border: const OutlineInputBorder(),
+            isDense: true,
           ),
         ),
       );
 
-  final _focus = FocusNode();
+  // ---------- 2줄: 적용 중인 태그 칩 + 추천/자동완성 칩 ----------
+  Widget _chipRow() {
+    final q = LibraryQuery.parse(_search.text);
+    final active = {...q.include, ...q.exclude};
+    final typing = !_search.text.endsWith(' ') && _search.text.isNotEmpty;
+    final suggestions = typing
+        ? lib.suggestTags(_search.text)
+        : [
+            ...lib.favoriteTags,
+            for (final e in lib.allTags) e.key,
+          ].toSet().take(12).toList();
+    final shown = suggestions.where((t) => !active.contains(t)).toList();
+    if (active.isEmpty && shown.isEmpty) return const SizedBox(height: 4);
 
-  Widget _filterRow() => SingleChildScrollView(
+    final cs = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 44,
+      child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        child: Row(children: [
-          FilterChip(
-            avatar: const Icon(Icons.favorite, size: 16),
-            label: const Text('즐겨찾기'),
-            selected: _favOnly,
-            onSelected: (v) => setState(() => _favOnly = v),
-          ),
-          const SizedBox(width: 8),
-          PopupMenuButton<LibrarySort>(
-            initialValue: _sort,
-            onSelected: (v) => setState(() => _sort = v),
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                  value: LibrarySort.recentRead, child: Text('최근 읽은 순')),
-              PopupMenuItem(value: LibrarySort.added, child: Text('추가한 순')),
-              PopupMenuItem(value: LibrarySort.title, child: Text('제목 순')),
-            ],
-            child: Chip(
-              avatar: const Icon(Icons.sort, size: 16),
-              label: Text(switch (_sort) {
-                LibrarySort.recentRead => '최근 읽은 순',
-                LibrarySort.added => '추가한 순',
-                LibrarySort.title => '제목 순',
-              }),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        children: [
+          // 지금 검색에 들어간 태그: x로 빼기
+          for (final t in q.include)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: InputChip(
+                label: Text(t),
+                avatar: const Icon(Icons.sell, size: 16),
+                selected: true,
+                showCheckmark: false,
+                onDeleted: () =>
+                    _setSearch(LibraryQuery.removeTag(_search.text, t)),
+                deleteButtonTooltipMessage: '검색에서 빼기',
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          ActionChip(
-            avatar: Icon(lib.compact ? Icons.view_list : Icons.view_agenda,
-                size: 16),
-            label: Text(lib.compact ? '간단히 보기' : '기본 보기'),
-            onPressed: () => lib.setCompact(!lib.compact),
-          ),
-          const SizedBox(width: 8),
-          ActionChip(
-            avatar: const Icon(Icons.sell_outlined, size: 16),
-            label: Text('태그 ${lib.allTags.length}'),
-            onPressed: _showAllTags,
-          ),
-        ]),
-      );
-
-  Widget _favoriteTagRow() => SizedBox(
-        height: 44,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          children: [
-            for (final t in lib.favoriteTags)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
+          for (final t in q.exclude)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: InputChip(
+                label: Text(t,
+                    style: const TextStyle(
+                        decoration: TextDecoration.lineThrough)),
+                avatar: Icon(Icons.block, size: 16, color: cs.error),
+                onDeleted: () =>
+                    _setSearch(LibraryQuery.removeTag(_search.text, t)),
+                deleteButtonTooltipMessage: '검색에서 빼기',
+              ),
+            ),
+          if (active.isNotEmpty && shown.isNotEmpty)
+            const VerticalDivider(indent: 10, endIndent: 10),
+          // 추천: 누르면 바로 검색, 길게 누르면 '빼고 검색'
+          for (final t in shown)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: GestureDetector(
+                onLongPress: () => _searchTag(t, exclude: true),
                 child: ActionChip(
-                  avatar: const Icon(Icons.star, size: 14),
+                  avatar: Icon(
+                      lib.favoriteTags.contains(t)
+                          ? Icons.star
+                          : Icons.add,
+                      size: 16),
                   label: Text(t),
-                  onPressed: () => _addTagToSearch(t),
+                  tooltip: '누르면 이 태그로 검색 · 길게 누르면 빼고 검색',
+                  onPressed: () => _searchTag(t),
                 ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ---------- 3줄: 개수 · 즐겨찾기 · 정렬 · 보기 방식 (한눈에) ----------
+  Widget _controlBar(int count) {
+    final text = Theme.of(context).textTheme;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+      child: Row(children: [
+        Text('$count권', style: text.labelLarge),
+        const SizedBox(width: 10),
+        FilterChip(
+          avatar: const Icon(Icons.favorite, size: 16),
+          label: const Text('즐겨찾기'),
+          selected: _favOnly,
+          onSelected: (v) => setState(() => _favOnly = v),
+        ),
+        const SizedBox(width: 10),
+        SegmentedButton<LibrarySort>(
+          showSelectedIcon: false,
+          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          segments: [
+            for (final s in LibrarySort.values)
+              ButtonSegment(
+                value: s,
+                label: Text(s.short),
+                tooltip: s.label,
+                icon: Icon(switch (s) {
+                  LibrarySort.recentRead => Icons.history,
+                  LibrarySort.added => Icons.schedule,
+                  LibrarySort.title => Icons.sort_by_alpha,
+                }, size: 16),
               ),
           ],
+          selected: {lib.sort},
+          onSelectionChanged: (v) => lib.setSort(v.first),
         ),
-      );
-
-  void _showAllTags() => showModalBottomSheet(
-        context: context,
-        showDragHandle: true,
-        builder: (sheet) => ListenableBuilder(
-          listenable: lib,
-          builder: (_, __) {
-            final tags = lib.allTags;
-            if (tags.isEmpty) {
-              return const Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('아직 태그가 없어요. 책을 길게 눌러 태그를 붙여 보세요.'),
-              );
-            }
-            return ListView(
-              shrinkWrap: true,
-              children: [
-                for (final e in tags)
-                  ListTile(
-                    title: Text(e.key),
-                    subtitle: Text('${e.value}권'),
-                    onTap: () {
-                      Navigator.pop(sheet);
-                      _addTagToSearch(e.key);
-                    },
-                    trailing: IconButton(
-                      tooltip: '즐겨찾는 태그',
-                      icon: Icon(lib.favoriteTags.contains(e.key)
-                          ? Icons.star
-                          : Icons.star_border),
-                      onPressed: () => lib.toggleFavoriteTag(e.key),
-                    ),
-                  ),
-              ],
-            );
-          },
+        const SizedBox(width: 10),
+        SegmentedButton<bool>(
+          showSelectedIcon: false,
+          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          segments: const [
+            ButtonSegment(
+                value: false,
+                icon: Icon(Icons.view_agenda_outlined, size: 18),
+                label: Text('기본'),
+                tooltip: '기본: 큰 표지 · 진행률 · 태그'),
+            ButtonSegment(
+                value: true,
+                icon: Icon(Icons.view_list, size: 18),
+                label: Text('간략'),
+                tooltip: '간략: 한 줄에 한 권'),
+          ],
+          selected: {lib.compact},
+          onSelectionChanged: (v) => lib.setCompact(v.first),
         ),
-      );
+        const SizedBox(width: 10),
+        ActionChip(
+          avatar: const Icon(Icons.sell_outlined, size: 16),
+          label: Text('태그 ${lib.allTags.length}'),
+          tooltip: '모든 태그 보기 · 이름 바꾸기 · 지우기',
+          onPressed: () => showAllTagsSheet(context, onSearch: _searchTag),
+        ),
+      ]),
+    );
+  }
 
-  // ---------- 목록 한 줄 (스와이프: 오른쪽 = 즐겨찾기, 왼쪽 = 서재에서 빼기) ----------
+  // ---------- 선택 모드 막대 ----------
+  Widget _selectionBar(List<BookMeta> visible) {
+    final cs = Theme.of(context).colorScheme;
+    final allFav = _selected.every((p) => lib[p]?.favorite ?? false);
+    return Container(
+      color: cs.secondaryContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      child: Row(children: [
+        IconButton(
+          tooltip: '선택 끝내기',
+          icon: const Icon(Icons.close),
+          onPressed: () => setState(_selected.clear),
+        ),
+        Expanded(
+          child: Text('${_selected.length}권 선택',
+              style: Theme.of(context).textTheme.titleMedium),
+        ),
+        IconButton(
+          tooltip: '보이는 책 모두 선택',
+          icon: const Icon(Icons.select_all),
+          onPressed: () =>
+              setState(() => _selected.addAll(visible.map((b) => b.path))),
+        ),
+        IconButton(
+          tooltip: '태그 한 번에 편집',
+          icon: const Icon(Icons.sell_outlined),
+          onPressed: () => showTagEditor(context, _selected.toList()),
+        ),
+        IconButton(
+          tooltip: allFav ? '즐겨찾기 해제' : '즐겨찾기',
+          icon: Icon(allFav ? Icons.heart_broken_outlined : Icons.favorite_border),
+          onPressed: () => lib.setFavorite(_selected, !allFav),
+        ),
+        IconButton(
+          tooltip: '서재에서 빼기 (파일은 그대로)',
+          icon: const Icon(Icons.playlist_remove),
+          onPressed: _removeSelected,
+        ),
+      ]),
+    );
+  }
+
+  void _removeSelected() {
+    final removed = [
+      for (final p in _selected)
+        if (lib[p] != null)
+          (lib[p]!, ReaderSettings.instance.lastPage(p))
+    ];
+    for (final r in removed) {
+      lib.remove(r.$1.path);
+    }
+    setState(_selected.clear);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('${removed.length}권을 서재에서 뺐어요 (파일은 그대로)'),
+      action: SnackBarAction(
+        label: '되돌리기',
+        onPressed: () {
+          for (final r in removed) {
+            lib.restore(r.$1, r.$2);
+          }
+        },
+      ),
+    ));
+  }
+
+  // ---------- 책 카드 ----------
+  // 탭: 열기(선택 중엔 선택) · 길게: 선택 시작 · 태그 버튼: 태그/제목 편집
+  // 스와이프: 오른쪽 = 즐겨찾기, 왼쪽 = 서재에서 빼기
   Widget _tile(BookMeta b) {
     final cs = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final exists = b.exists;
+    final selected = _selected.contains(b.path);
     final last = ReaderSettings.instance.lastPage(b.path);
     final progress = b.pageCount > 0 ? (last + 1) / b.pageCount : 0.0;
+    final compact = lib.compact;
 
-    final content = InkWell(
-      onTap: exists ? () => LibraryPage.openPath(context, b.path) : null,
-      onLongPress: () => _editBook(b),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _Cover(path: b.path, size: lib.compact ? 48 : 96),
-          const SizedBox(width: 12),
-          Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                if (b.favorite)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: Icon(Icons.favorite, size: 16, color: cs.error),
-                  ),
-                Expanded(
-                  child: Text(b.title,
-                      maxLines: lib.compact ? 1 : 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.titleSmall),
-                ),
-              ]),
-              const SizedBox(height: 2),
-              Text(
-                !exists
-                    ? '파일을 찾을 수 없어요'
-                    : b.pageCount == 0
-                        ? '아직 안 읽음'
-                        : '${last + 1} / ${b.pageCount}쪽',
-                style: text.bodySmall
-                    ?.copyWith(color: exists ? null : cs.error),
-              ),
-              if (!lib.compact && b.pageCount > 0) ...[
-                const SizedBox(height: 4),
-                LinearProgressIndicator(value: progress.clamp(0.0, 1.0)),
-              ],
-              if (!lib.compact && b.tags.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Wrap(spacing: 4, runSpacing: 4, children: [
-                  for (final t in b.tags)
-                    InkWell(
-                      onTap: () => _addTagToSearch(t),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: cs.secondaryContainer,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(t,
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: cs.onSecondaryContainer)),
-                      ),
-                    ),
-                ]),
-              ],
-            ]),
+    final status = !exists
+        ? '파일을 찾을 수 없어요'
+        : b.pageCount == 0
+            ? '아직 안 읽음'
+            : '${last + 1} / ${b.pageCount}쪽 · ${(progress * 100).round()}%';
+
+    Widget tagChip(String t) => InkWell(
+          borderRadius: BorderRadius.circular(4),
+          onTap: () => _searchTag(t),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: cs.secondaryContainer,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(t,
+                style:
+                    TextStyle(fontSize: 11, color: cs.onSecondaryContainer)),
           ),
-        ]),
+        );
+
+    final content = Material(
+      color: selected ? cs.primaryContainer.withValues(alpha: 0.5) : null,
+      child: InkWell(
+        onTap: _selecting
+            ? () => _toggleSelect(b.path)
+            : exists
+                ? () => LibraryPage.openPath(context, b.path)
+                : null,
+        onLongPress: () => _toggleSelect(b.path),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+              horizontal: 12, vertical: compact ? 4 : 8),
+          child: Row(
+            crossAxisAlignment:
+                compact ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+            children: [
+              if (_selecting)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Icon(
+                      selected
+                          ? Icons.check_circle
+                          : Icons.radio_button_unchecked,
+                      color: selected ? cs.primary : cs.outline),
+                ),
+              _Cover(path: b.path, size: compact ? 44 : 104),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      if (b.favorite)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child:
+                              Icon(Icons.favorite, size: 16, color: cs.error),
+                        ),
+                      Expanded(
+                        child: Text(b.title,
+                            maxLines: compact ? 1 : 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.titleSmall),
+                      ),
+                    ]),
+                    const SizedBox(height: 2),
+                    Text(
+                      compact && b.tags.isNotEmpty
+                          ? '$status · 태그 ${b.tags.length}'
+                          : status,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.bodySmall
+                          ?.copyWith(color: exists ? null : cs.error),
+                    ),
+                    if (!compact && b.pageCount > 0) ...[
+                      const SizedBox(height: 4),
+                      LinearProgressIndicator(
+                          value: progress.clamp(0.0, 1.0)),
+                    ],
+                    if (!compact && b.tags.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                          spacing: 4,
+                          runSpacing: 4,
+                          children: [for (final t in b.tags) tagChip(t)]),
+                    ],
+                  ],
+                ),
+              ),
+              if (!_selecting)
+                IconButton(
+                  tooltip: '태그 · 제목 편집',
+                  icon: Badge(
+                    isLabelVisible: b.tags.isNotEmpty,
+                    label: Text('${b.tags.length}'),
+                    child: const Icon(Icons.sell_outlined),
+                  ),
+                  onPressed: () => showTagEditor(context, [b.path]),
+                ),
+            ],
+          ),
+        ),
       ),
     );
 
+    if (_selecting) return content;
     return Dismissible(
       key: ValueKey(b.path),
       background: Container(
         color: cs.primaryContainer,
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: 24),
-        child: Icon(b.favorite ? Icons.heart_broken : Icons.favorite,
-            color: cs.onPrimaryContainer),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(b.favorite ? Icons.heart_broken : Icons.favorite,
+              color: cs.onPrimaryContainer),
+          const SizedBox(width: 8),
+          Text(b.favorite ? '즐겨찾기 해제' : '즐겨찾기',
+              style: TextStyle(color: cs.onPrimaryContainer)),
+        ]),
       ),
       secondaryBackground: Container(
         color: cs.errorContainer,
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 24),
-        child: Icon(Icons.playlist_remove, color: cs.onErrorContainer),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text('서재에서 빼기', style: TextStyle(color: cs.onErrorContainer)),
+          const SizedBox(width: 8),
+          Icon(Icons.playlist_remove, color: cs.onErrorContainer),
+        ]),
       ),
       confirmDismiss: (dir) async {
         if (dir == DismissDirection.startToEnd) {
@@ -429,51 +566,6 @@ class _LibraryPageState extends State<LibraryPage> {
       },
       child: content,
     );
-  }
-
-  // ---------- 길게 누르기: 제목·태그 편집 ----------
-  Future<void> _editBook(BookMeta b) async {
-    final title = TextEditingController(text: b.title);
-    final tags = TextEditingController(text: b.tags.join(', '));
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('책 정보'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(
-            controller: title,
-            decoration: const InputDecoration(labelText: '제목'),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: tags,
-            decoration: const InputDecoration(
-              labelText: '태그 (쉼표로 구분)',
-              hintText: '예: 액션, 판타지, 완결',
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(b.path,
-              style: Theme.of(ctx).textTheme.bodySmall,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis),
-        ]),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('취소')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('저장')),
-        ],
-      ),
-    );
-    if (ok == true) {
-      lib.rename(b.path, title.text);
-      lib.setTags(b.path, tags.text.split(','));
-    }
-    title.dispose();
-    tags.dispose();
   }
 }
 

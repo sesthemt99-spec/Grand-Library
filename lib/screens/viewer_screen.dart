@@ -10,6 +10,9 @@ import '../assist/assist_overlay.dart';
 import '../models.dart';
 import '../reader/reader_settings.dart';
 import '../store.dart';
+import '../web/history_nav.dart';
+import '../web/url_utils.dart';
+import '../web/web_page_turn.dart';
 
 /// 각 서비스의 공식 웹사이트를 앱 안에서 여는 뷰어.
 /// 로그인 쿠키는 기기에 유지되므로 한 번 로그인하면 계속 유지돼요.
@@ -39,6 +42,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _canFwd = false;
   Timer? _autoScroll; // 읽기 보조: 자동 스크롤
 
+  ReaderSettings get rs => ReaderSettings.instance;
+
   // 웹 페이지를 JS로 조금씩 내립니다. (사이트 내용은 건드리지 않고 스크롤만)
   void _toggleAutoScroll() {
     if (_autoScroll != null) {
@@ -46,12 +51,112 @@ class _ViewerScreenState extends State<ViewerScreen> {
       setState(() => _autoScroll = null);
       return;
     }
+    if (_turnTimer != null) _stopTurn(); // 자동 넘기기와 동시에 돌지 않게
     const tick = Duration(milliseconds: 50);
     _autoScroll = Timer.periodic(tick, (_) {
       final px = ReaderSettings.instance.autoScrollSpeed * 0.05;
       _c?.evaluateJavascript(source: 'window.scrollBy(0, $px)');
     });
     setState(() {});
+  }
+
+  // ---------- 자동 앞장/뒷장 넘기기: 화면(뷰포트) 높이 단위 스크롤 ----------
+  // 이미지 뷰어와 같은 설정(방향 · 간격 · 반복)을 함께 씁니다.
+  Timer? _turnTimer;
+  int _turnElapsedMs = 0;
+  double _turnProgress = 0;
+  bool _turnBusy = false;
+  static const _turnTickMs = 100;
+
+  bool get _forward => rs.autoTurnDirection == AutoTurnDirection.forward;
+
+  void _toggleTurn() => _turnTimer != null ? _stopTurn() : _startTurn();
+
+  void _startTurn() {
+    if (_autoScroll != null) {
+      _autoScroll!.cancel(); // 자동 스크롤과 동시에 돌지 않게
+      _autoScroll = null;
+    }
+    _turnElapsedMs = 0;
+    _turnProgress = 0;
+    _turnTimer = Timer.periodic(
+        const Duration(milliseconds: _turnTickMs), (_) => _onTurnTick());
+    setState(() {});
+  }
+
+  void _stopTurn() {
+    _turnTimer?.cancel();
+    _turnTimer = null;
+    _turnProgress = 0;
+    if (mounted) setState(() {});
+  }
+
+  void _onTurnTick() {
+    // 페이지를 불러오는 중이거나 한 번 넘기는 중이면 기다려요
+    if (_progress < 1 || _turnBusy) return;
+    final total = rs.autoTurnSeconds * 1000;
+    _turnElapsedMs += _turnTickMs;
+    if (_turnElapsedMs < total) {
+      setState(() => _turnProgress = _turnElapsedMs / total);
+      return;
+    }
+    _turnElapsedMs = 0;
+    setState(() => _turnProgress = 0);
+    _turnOnce();
+  }
+
+  /// 지금 화면에서 한 화면만큼 아래(앞장)/위(뒷장)로
+  Future<void> _turnOnce({bool? forward}) async {
+    final c = _c;
+    if (c == null) return;
+    _turnBusy = true;
+    try {
+      final m = parseScrollMetrics(
+          await c.evaluateJavascript(source: webScrollMetricsJs));
+      if (m == null) return;
+      final target = webPageTurnTarget(
+        top: m.top,
+        maxTop: m.max,
+        viewport: m.viewport,
+        forward: forward ?? _forward,
+        loop: rs.autoTurnLoop,
+      );
+      if (target == null) {
+        if (forward == null && _turnTimer != null) {
+          _stopTurn();
+          _toast(_forward
+              ? '페이지 맨 아래라 자동 넘기기를 멈췄어요.'
+              : '페이지 맨 위라 자동 넘기기를 멈췄어요.');
+        }
+        return;
+      }
+      await c.evaluateJavascript(source: webScrollToJs(target));
+    } catch (_) {
+      // 페이지가 바뀌는 중 등: 다음 차례에 다시 시도
+    } finally {
+      _turnBusy = false;
+    }
+  }
+
+  void _flipTurnDirection() {
+    rs.update((s) => s.autoTurnDirection =
+        _forward ? AutoTurnDirection.backward : AutoTurnDirection.forward);
+    _turnElapsedMs = 0;
+  }
+
+  void _stepTurnSeconds(int dir) {
+    final cur = rs.autoTurnSeconds;
+    final next = dir > 0
+        ? autoTurnPresets.firstWhere((p) => p > cur,
+            orElse: () => autoTurnPresets.last)
+        : autoTurnPresets.lastWhere((p) => p < cur,
+            orElse: () => autoTurnPresets.first);
+    rs.update((s) => s.autoTurnSeconds = next);
+    _turnElapsedMs = 0;
+  }
+
+  void _onSettings() {
+    if (mounted) setState(() {});
   }
 
   AppStore get store => widget.store;
@@ -66,9 +171,26 @@ class _ViewerScreenState extends State<ViewerScreen> {
   };
 
   // ---------- PC 버전 보기 ----------
-  static const _desktopUA =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  /// PC 보기용 UA. 기기 웹뷰의 실제 Chrome 버전으로 만들어요 (initState에서 준비).
+  static String? _cachedDesktopUA;
+  String? _desktopUA = _cachedDesktopUA;
+
+  Future<void> _prepareDesktopUA() async {
+    if (_desktopUA != null) return;
+    var ua = '';
+    try {
+      ua = await InAppWebViewController.getDefaultUserAgent();
+    } catch (_) {}
+    _cachedDesktopUA = desktopUserAgentFrom(ua);
+    if (mounted) setState(() => _desktopUA = _cachedDesktopUA);
+  }
+
+  /// 애플 기기는 http 연결을 막으므로(ATS) https로 올려서 엽니다.
+  /// 안드로이드·Windows는 http를 그대로 열어요 (https가 없는 주소가 404 나지 않게).
+  bool get _mustUpgradeHttp =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS);
 
   late bool _desktop;
   late String _startUrl;
@@ -79,11 +201,15 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return s.shortestSide >= 600;
   }
 
-  /// m.comic.naver.com → comic.naver.com 처럼 모바일 전용 주소를 PC 주소로
-  String _desktopUrl(String url) {
-    final u = Uri.tryParse(url);
-    if (u == null || !u.host.startsWith('m.')) return url;
-    return u.replace(host: u.host.substring(2)).toString();
+  /// PC 보기 주소: 첫 화면일 때만 m.을 떼고, 나머지는 사이트의 리다이렉트에 맡김
+  String _desktopUrl(String url) => desktopUrlFor(url);
+
+  /// 이어보기·기록 저장 (로그인 콜백, 다른 도메인 주소는 저장하지 않음)
+  void _record() {
+    if (isResumableUrl(widget.site.url, _url) &&
+        !_bouncers.contains(historyKey(_url))) {
+      store.recordVisit(widget.site.id, _title, _url);
+    }
   }
 
   @override
@@ -91,8 +217,17 @@ class _ViewerScreenState extends State<ViewerScreen> {
     super.initState();
     _desktop = _isMobile &&
         (store.desktopPref[widget.site.id] ?? _isTablet);
-    _startUrl = _desktop ? _desktopUrl(widget.initialUrl) : widget.initialUrl;
+    // 저장된 주소가 깨졌거나(호스트 없음) 다른 도메인이면 서비스 첫 화면으로
+    final init = Uri.tryParse(widget.initialUrl);
+    final start = (init != null &&
+            init.host.isNotEmpty &&
+            (init.scheme == 'https' || init.scheme == 'http'))
+        ? widget.initialUrl
+        : widget.site.url;
+    _startUrl = _desktop ? _desktopUrl(start) : start;
     _url = _startUrl;
+    _prepareDesktopUA();
+    rs.addListener(_onSettings);
   }
 
   void _toggleDesktop() {
@@ -111,7 +246,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   @override
   void dispose() {
+    rs.removeListener(_onSettings);
     _autoScroll?.cancel();
+    _turnTimer?.cancel();
     if (_isMobile) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
@@ -126,29 +263,146 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
   }
 
+  // ---------- 사이트 안 기록 이동 ----------
+  /// 자동으로 다른 주소로 넘겨 버린 중간 페이지들 (뒤로 갈 때 건너뜀)
+  final Set<String> _bouncers = {};
+  DateTime? _loadStoppedAt;
+
+  /// '목록으로 돌아가기'가 작품 목록으로 갈 수 있는지 (아이콘 · 안내에 표시)
+  bool _canReturnToList = false;
+
+  /// 웹뷰 기록 전체와 현재 위치
+  Future<({List<String> urls, int current})?> _history() async {
+    final c = _c;
+    if (c == null) return null;
+    try {
+      final h = await c.getCopyBackForwardList();
+      final list = h?.list;
+      final cur = h?.currentIndex;
+      if (list == null || cur == null || list.isEmpty) return null;
+      return (
+        urls: [for (final it in list) (it.url ?? it.originalUrl)?.toString() ?? ''],
+        current: cur.clamp(0, list.length - 1),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<int?> _target({required bool back}) async {
+    final h = await _history();
+    if (h == null) return null;
+    final t = smartHistoryTarget(h.urls, h.current, back: back, skip: _bouncers);
+    return t == null ? null : t - h.current;
+  }
+
+  /// ‹ 사이트 안 이전 페이지 (겹친 주소 · 거쳐 가는 페이지는 건너뜀)
+  Future<void> _webBack() async {
+    final c = _c;
+    if (c == null) return;
+    final steps = await _target(back: true);
+    if (steps != null) {
+      await c.goBackOrForward(steps: steps);
+    } else if (await c.canGoBack()) {
+      await c.goBack(); // 기록 목록을 못 읽은 경우의 대비
+    }
+  }
+
+  /// › 사이트 안 다음 페이지
+  Future<void> _webForward() async {
+    final c = _c;
+    if (c == null) return;
+    final steps = await _target(back: false);
+    if (steps != null) {
+      await c.goBackOrForward(steps: steps);
+    } else if (await c.canGoForward()) {
+      await c.goForward();
+    }
+  }
+
+  /// 목록으로 돌아가기: 회차 화면이면 직전 작품 목록으로, 아니면 뷰어 닫기
+  Future<void> _backToList() async {
+    final c = _c;
+    final h = await _history();
+    if (c != null && h != null) {
+      final t = listReturnTarget(
+        h.urls,
+        h.current,
+        accept: (u) => isResumableUrl(widget.site.url, u),
+        skip: _bouncers,
+      );
+      if (t != null) {
+        await c.goBackOrForward(steps: t - h.current);
+        return;
+      }
+    }
+    _close();
+  }
+
   Future<void> _refreshNav() async {
     final c = _c;
     if (c == null) return;
-    final b = await c.canGoBack();
-    final f = await c.canGoForward();
+    final h = await _history();
+    bool b, f, list = false;
+    if (h != null) {
+      list = listReturnTarget(h.urls, h.current,
+              accept: (u) => isResumableUrl(widget.site.url, u),
+              skip: _bouncers) !=
+          null;
+      b = smartHistoryTarget(h.urls, h.current, back: true, skip: _bouncers) !=
+          null;
+      f = smartHistoryTarget(h.urls, h.current, back: false, skip: _bouncers) !=
+          null;
+    } else {
+      b = await c.canGoBack();
+      f = await c.canGoForward();
+    }
     if (mounted) {
       setState(() {
         _canBack = b;
         _canFwd = f;
+        _canReturnToList = list;
       });
     }
   }
 
+  /// 뒤로가기(기기 버튼 · 제스처)
+  /// - '뒤로가기로 바로 닫기' 켬(기본): PopScope가 바로 화면을 닫아요(canPop: true).
+  ///   웹뷰 기록을 확인하거나 되감지 않습니다. 아이패드의 가장자리 밀기 제스처도
+  ///   웹뷰가 가로채지 않게 꺼 둡니다(allowsBackForwardNavigationGestures).
+  /// - 끔: 전체화면 해제 → 사이트 안 뒤로 → 더 없으면 닫기
+  bool get _closeOnBack => rs.backClosesViewer;
+
   Future<void> _handleBack() async {
-    if (_immersive) {
-      _setImmersive(false);
-      return;
-    }
     final c = _c;
-    if (c != null && await c.canGoBack()) {
-      await c.goBack();
-      return;
+    final action = webBackAction(
+      closeOnBack: _closeOnBack,
+      immersive: _immersive,
+      canGoBack: c != null && await _target(back: true) != null,
+    );
+    switch (action) {
+      case WebBackAction.exitImmersive:
+        _setImmersive(false);
+      case WebBackAction.webBack:
+        await _webBack();
+      case WebBackAction.close:
+        _close();
     }
+  }
+
+  /// 화면이 닫힐 때 정리 (자동 스크롤·넘기기, 전체화면)
+  void _cleanup() {
+    _autoScroll?.cancel();
+    _autoScroll = null;
+    _turnTimer?.cancel();
+    _turnTimer = null;
+    if (_immersive && _isMobile) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
+  }
+
+  void _close() {
+    _cleanup();
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -156,8 +410,21 @@ class _ViewerScreenState extends State<ViewerScreen> {
       InAppWebViewController c, NavigationAction action) async {
     final uri = action.request.url;
     if (uri == null) return NavigationActionPolicy.ALLOW;
-    // http:// 링크는 https:// 로 바꿔서 연다 (안드로이드는 http 연결을 막음)
-    if (uri.scheme == 'http' && (action.isForMainFrame)) {
+    // 지금 페이지가 열리자마자 사용자 조작 없이 다른 주소로 넘어가면
+    // 지금 페이지는 '거쳐 가는 페이지' → 뒤로 갈 때 건너뛰고 이어보기에도 안 남김
+    if (action.isForMainFrame && _webSchemes.contains(uri.scheme)) {
+      final since = _loadStoppedAt == null
+          ? -1
+          : DateTime.now().difference(_loadStoppedAt!).inMilliseconds;
+      if (_url.isNotEmpty &&
+          historyKey(_url) != historyKey(uri.toString()) &&
+          looksLikeAutoRedirect(
+              hasGesture: action.hasGesture, msSinceLoadStop: since)) {
+        _bouncers.add(historyKey(_url));
+      }
+    }
+    // 애플 기기만 http → https (안드로이드는 http 허용으로 빌드돼 그대로 엶)
+    if (uri.scheme == 'http' && action.isForMainFrame && _mustUpgradeHttp) {
       await c.loadUrl(urlRequest: URLRequest(url: _toHttps(uri)));
       return NavigationActionPolicy.CANCEL;
     }
@@ -168,9 +435,19 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return NavigationActionPolicy.CANCEL;
   }
 
-  WebUri _toHttps(Uri u) =>
-      WebUri(u.replace(scheme: 'https', port: u.port == 80 ? 443 : u.port)
-          .toString());
+  /// 포트는 지정된 경우만 유지 (기본 포트 80을 443으로 바꾸면 주소가 'x.com:443'이 되지 않게)
+  WebUri _toHttps(Uri u) {
+    final keepPort = u.hasPort && u.port != 80;
+    return WebUri(Uri(
+      scheme: 'https',
+      userInfo: u.userInfo,
+      host: u.host,
+      port: keepPort ? u.port : null,
+      path: u.path,
+      query: u.hasQuery ? u.query : null,
+      fragment: u.hasFragment ? u.fragment : null,
+    ).toString());
+  }
 
   Future<bool> _tryLaunch(String s) async {
     try {
@@ -185,23 +462,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
   /// 웹 주소로 대신 열 수 있으면 앱 안에서 열고, 아니면 설치된 앱으로 넘긴다.
   Future<void> _handleAppLink(InAppWebViewController c, String s) async {
     if (s.startsWith('intent:')) {
-      final fb = RegExp(r'S\.browser_fallback_url=([^;]+)').firstMatch(s);
-      if (fb != null) {
-        await c.loadUrl(
-            urlRequest:
-                URLRequest(url: WebUri(Uri.decodeComponent(fb.group(1)!))));
+      final t = parseIntentUrl(s);
+      // 앱이 있으면 앱으로, 없으면 웹 대체 주소로
+      if (t?.appUrl != null && await _tryLaunch(t!.appUrl!)) return;
+      if (t?.webUrl != null) {
+        await c.loadUrl(urlRequest: URLRequest(url: WebUri(t!.webUrl!)));
         return;
-      }
-      final hash = s.indexOf('#Intent;');
-      final scheme = RegExp(r'[;#]scheme=([^;]+)').firstMatch(s)?.group(1);
-      if (hash > 0 && scheme != null) {
-        final body = s.substring('intent:'.length, hash); // //host/path?query
-        if (scheme == 'http' || scheme == 'https') {
-          await c.loadUrl(
-              urlRequest: URLRequest(url: WebUri('$scheme:$body')));
-          return;
-        }
-        if (await _tryLaunch('$scheme:$body')) return;
       }
       _toast('이 링크는 앱 전용이라 열 수 없어요.');
       return;
@@ -222,8 +488,15 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<bool?> _onCreateWindow(
       InAppWebViewController c, CreateWindowAction action) async {
     final uri = action.request.url;
-    if (uri == null) return false;
-    if (uri.scheme == 'http') {
+    // window.open('') / about:blank 로 먼저 창을 만들고 나중에 주소를 넣는 경우,
+    // 빈 페이지로 현재 화면을 덮지 않도록 무시합니다.
+    if (uri == null ||
+        uri.toString().isEmpty ||
+        uri.scheme == 'about' ||
+        uri.scheme == 'javascript') {
+      return false;
+    }
+    if (uri.scheme == 'http' && _mustUpgradeHttp) {
       await c.loadUrl(urlRequest: URLRequest(url: _toHttps(uri)));
     } else if (_webSchemes.contains(uri.scheme)) {
       await c.loadUrl(urlRequest: URLRequest(url: uri));
@@ -231,6 +504,32 @@ class _ViewerScreenState extends State<ViewerScreen> {
       await _handleAppLink(c, uri.toString());
     }
     return false;
+  }
+
+  /// 페이지가 404·410이면: 이어보기 위치였다면 지우고, 첫 화면으로 갈 수 있게 안내
+  void _onHttpError(InAppWebViewController c, WebResourceRequest req,
+      WebResourceResponse res) {
+    if (req.isForMainFrame == false) return;
+    final code = res.statusCode ?? 0;
+    if (code != 404 && code != 410) return;
+    final url = req.url.toString();
+    if (store.lastUrl[widget.site.id] == url) {
+      store.forgetLastUrl(widget.site.id);
+    }
+    store.removeHistoryUrl(url);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        duration: const Duration(seconds: 6),
+        content: Text('페이지를 찾을 수 없어요 ($code). '
+            '주소가 바뀌었거나 없어진 페이지예요.'),
+        action: SnackBarAction(
+          label: '첫 화면',
+          onPressed: () => c.loadUrl(
+              urlRequest: URLRequest(url: WebUri(widget.site.url))),
+        ),
+      ));
   }
 
   void _onError(InAppWebViewController c, WebResourceRequest req,
@@ -244,7 +543,15 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
     if (err.type == WebResourceErrorType.UNSUPPORTED_SCHEME ||
         !_webSchemes.contains(req.url.scheme)) {
-      c.goBack();
+      // 앱 링크가 오류 페이지로 기록에 들어간 경우에만 그 한 칸을 되돌려요.
+      // (예전엔 무조건 goBack 해서 보던 페이지보다 한 칸 더 뒤로 가기도 했어요)
+      () async {
+        final cur = await c.getUrl();
+        if (cur != null && !_webSchemes.contains(cur.scheme) &&
+            await c.canGoBack()) {
+          await c.goBack();
+        }
+      }();
       _handleAppLink(c, s);
       return;
     }
@@ -273,8 +580,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
         _toggleDesktop();
       case 'auto':
         _toggleAutoScroll();
+      case 'turn':
+        _toggleTurn();
+      case 'awake':
+        ReaderSettings.instance.update((s) => s.keepScreenOn = !s.keepScreenOn);
       case 'assist':
-        showQuickAssistSheet(context);
+        showQuickAssistSheet(context, showAutoTurn: true);
       case 'top':
         _c?.evaluateJavascript(
             source: 'window.scrollTo({top:0,behavior:"smooth"})');
@@ -285,10 +596,15 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final bookmarked = store.isBookmarked(_url);
     final host = Uri.tryParse(_url)?.host ?? '';
     return AppBar(
+      // 앱의 '뒤로' = 목록으로 돌아가기 (사이트 안 이동은 오른쪽 ‹ › 버튼)
       leading: IconButton(
-        tooltip: '닫기',
-        icon: const Icon(Icons.close),
-        onPressed: () => Navigator.of(context).pop(),
+        tooltip: _canReturnToList
+            ? '작품 목록으로 돌아가기'
+            : '목록으로 돌아가기 (서비스 화면 나가기)',
+        icon: _canReturnToList
+            ? const Icon(Icons.format_list_bulleted)
+            : const BackButtonIcon(),
+        onPressed: _backToList,
       ),
       titleSpacing: 0,
       title: Column(
@@ -309,14 +625,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
       ),
       actions: [
         IconButton(
-          tooltip: '뒤로',
-          icon: const Icon(Icons.arrow_back),
-          onPressed: _canBack ? () => _c?.goBack() : null,
+          tooltip: '사이트 안 이전 페이지',
+          icon: const Icon(Icons.chevron_left),
+          onPressed: _canBack ? _webBack : null,
         ),
         IconButton(
-          tooltip: '앞으로',
-          icon: const Icon(Icons.arrow_forward),
-          onPressed: _canFwd ? () => _c?.goForward() : null,
+          tooltip: '사이트 안 다음 페이지',
+          icon: const Icon(Icons.chevron_right),
+          onPressed: _canFwd ? _webForward : null,
         ),
         IconButton(
           tooltip: '새로고침',
@@ -344,6 +660,17 @@ class _ViewerScreenState extends State<ViewerScreen> {
               checked: _autoScroll != null,
               child: const Text('자동 스크롤'),
             ),
+            CheckedPopupMenuItem(
+              value: 'turn',
+              checked: _turnTimer != null,
+              child: Text('자동 넘기기 (${_forward ? '앞장' : '뒷장'} · '
+                  '${rs.autoTurnSeconds}초)'),
+            ),
+            CheckedPopupMenuItem(
+              value: 'awake',
+              checked: ReaderSettings.instance.keepScreenOn,
+              child: const Text('화면 켜짐 유지'),
+            ),
             const PopupMenuItem(value: 'assist', child: Text('밝기 · 보기 보조')),
             PopupMenuItem(value: 'top', child: Text('맨 위로')),
             PopupMenuItem(value: 'home', child: Text('서비스 첫 화면')),
@@ -358,9 +685,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: false,
+      // 바로 닫기가 켜져 있으면 프레임워크가 즉시 닫음 (웹뷰 기록과 무관)
+      canPop: _closeOnBack,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _handleBack();
+        if (didPop) {
+          _cleanup();
+        } else {
+          _handleBack();
+        }
       },
       child: KeepScreenOn(child: CallbackShortcuts(
         bindings: {
@@ -370,20 +702,25 @@ class _ViewerScreenState extends State<ViewerScreen> {
               _setImmersive(!_immersive),
           const SingleActivator(LogicalKeyboardKey.f5): () => _c?.reload(),
           const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true):
-              () => _c?.goBack(),
+              _webBack,
           const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true):
-              () => _c?.goForward(),
+              _webForward,
         },
         child: Focus(
           autofocus: true,
           child: Scaffold(
             appBar: _immersive ? null : _appBar(),
             body: Stack(children: [
+              // PC 보기는 PC용 UA가 준비된 뒤에 열어야 모바일 주소로 갔다가
+              // 다시 바뀌는 일(잘못된 리다이렉트)이 없어요.
+              if (_desktop && _desktopUA == null)
+                const Center(child: CircularProgressIndicator())
+              else
               InAppWebView(
                 key: ValueKey(_desktop),
                 initialUrlRequest: URLRequest(url: WebUri(_startUrl)),
                 initialSettings: InAppWebViewSettings(
-                  userAgent: _desktop ? _desktopUA : '',
+                  userAgent: _desktop ? (_desktopUA ?? '') : '',
                   preferredContentMode: _desktop
                       ? UserPreferredContentMode.DESKTOP
                       : UserPreferredContentMode.RECOMMENDED,
@@ -399,7 +736,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   loadWithOverviewMode: true,
                   mediaPlaybackRequiresUserGesture: false,
                   allowsInlineMediaPlayback: true,
-                  allowsBackForwardNavigationGestures: true,
+                  // 아이패드 가장자리 밀기 = 사이트 안 뒤로. 바로 닫기일 땐 꺼서
+                  // 제스처가 웹뷰 기록을 되감지 않게 해요.
+                  allowsBackForwardNavigationGestures: !_closeOnBack,
                   supportMultipleWindows: true,
                   javaScriptCanOpenWindowsAutomatically: true,
                   mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
@@ -408,30 +747,34 @@ class _ViewerScreenState extends State<ViewerScreen> {
                 shouldOverrideUrlLoading: _onNavigate,
                 onCreateWindow: _onCreateWindow,
                 onReceivedError: _onError,
+                onReceivedHttpError: _onHttpError,
                 onProgressChanged: (c, p) =>
                     setState(() => _progress = p / 100),
                 onTitleChanged: (c, t) {
                   if (t == null) return;
                   setState(() => _title = t);
-                  store.recordVisit(widget.site.id, t, _url);
+                  _record();
                 },
                 onUpdateVisitedHistory: (c, url, _) {
                   if (url == null) return;
                   setState(() => _url = url.toString());
-                  store.recordVisit(widget.site.id, _title, _url);
+                  _record();
                   _refreshNav();
                 },
                 onLoadStop: (c, url) async {
+                  _loadStoppedAt = DateTime.now();
                   final t = await c.getTitle();
                   if (url != null) {
                     _url = url.toString();
                     if (t != null) _title = t;
-                    store.recordVisit(widget.site.id, _title, _url);
+                    _record();
                   }
                   _refreshNav();
                 },
               ),
               const Positioned.fill(child: NightFilterOverlay()),
+              if (_autoScroll != null) _autoScrollPill(),
+              if (_turnTimer != null) _autoTurnPill(),
               if (_progress < 1)
                 Positioned(
                   top: 0,
@@ -458,6 +801,130 @@ class _ViewerScreenState extends State<ViewerScreen> {
           ),
         ),
       )),
+    );
+  }
+
+  /// 자동 스크롤 중임을 알려 주는 알약 모양 표시 (속도 조절 · 멈춤)
+  Widget _autoScrollPill() {
+    final rs = ReaderSettings.instance;
+    void speed(double d) => rs.update(
+        (s) => s.autoScrollSpeed = (s.autoScrollSpeed + d).clamp(10.0, 400.0));
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 16,
+      child: SafeArea(
+        child: Center(
+          child: ListenableBuilder(
+            listenable: rs,
+            builder: (context, _) => Material(
+              color: Colors.black.withValues(alpha: 0.7),
+              shape: const StadiumBorder(),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                  tooltip: '자동 스크롤 멈추기',
+                  color: Colors.white,
+                  icon: const Icon(Icons.pause),
+                  onPressed: _toggleAutoScroll,
+                ),
+                Text('자동 스크롤 ${rs.autoScrollSpeed.round()}px/초',
+                    style: const TextStyle(color: Colors.white, fontSize: 13)),
+                IconButton(
+                  tooltip: '느리게',
+                  color: Colors.white70,
+                  icon: const Icon(Icons.remove),
+                  onPressed: () => speed(-10),
+                ),
+                IconButton(
+                  tooltip: '빠르게',
+                  color: Colors.white70,
+                  icon: const Icon(Icons.add),
+                  onPressed: () => speed(10),
+                ),
+                if (rs.keepScreenOn)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 12),
+                    child: Tooltip(
+                      message: '화면 켜짐 유지 중',
+                      child: Icon(Icons.light_mode,
+                          size: 16, color: Color(0xFF8BD5A8)),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 자동 넘기기 조절 막대: [정지] 앞장·5초 [방향] [− 간격 +] [반복] [한 화면 ↑/↓]
+  Widget _autoTurnPill() {
+    const on = Color(0xFF8BD5A8);
+    Widget btn(IconData icon, String tip, VoidCallback onTap,
+            {Color color = Colors.white70}) =>
+        IconButton(
+          tooltip: tip,
+          color: color,
+          visualDensity: VisualDensity.compact,
+          icon: Icon(icon),
+          onPressed: onTap,
+        );
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 16,
+      child: SafeArea(
+        child: Center(
+          child: Material(
+            color: Colors.black.withValues(alpha: 0.75),
+            borderRadius: BorderRadius.circular(24),
+            clipBehavior: Clip.antiAlias,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(
+                width: 340,
+                child: LinearProgressIndicator(
+                  value: _turnProgress,
+                  minHeight: 2,
+                  backgroundColor: Colors.white12,
+                  color: on,
+                ),
+              ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  btn(Icons.pause, '자동 넘기기 멈추기', _stopTurn,
+                      color: Colors.white),
+                  Text(
+                    '자동 넘김 ${_forward ? '앞장 ↓' : '뒷장 ↑'} · '
+                    '${rs.autoTurnSeconds}초',
+                    style: const TextStyle(color: on, fontSize: 13),
+                  ),
+                  btn(_forward ? Icons.fast_forward : Icons.fast_rewind,
+                      _forward ? '앞장(아래) → 뒷장(위)으로 바꾸기'
+                          : '뒷장(위) → 앞장(아래)으로 바꾸기',
+                      _flipTurnDirection),
+                  btn(Icons.remove, '간격 짧게', () => _stepTurnSeconds(-1)),
+                  btn(Icons.add, '간격 길게', () => _stepTurnSeconds(1)),
+                  btn(
+                    rs.autoTurnLoop ? Icons.repeat_on : Icons.repeat,
+                    rs.autoTurnLoop
+                        ? '끝에 닿으면 반대쪽 끝으로 (누르면: 멈춤)'
+                        : '끝에 닿으면 멈춤 (누르면: 반복)',
+                    () => rs.update((s) => s.autoTurnLoop = !s.autoTurnLoop),
+                    color: rs.autoTurnLoop ? on : Colors.white70,
+                  ),
+                  btn(Icons.keyboard_arrow_up, '지금 한 화면 위로',
+                      () => _turnOnce(forward: false)),
+                  btn(Icons.keyboard_arrow_down, '지금 한 화면 아래로',
+                      () => _turnOnce(forward: true)),
+                  const SizedBox(width: 4),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }

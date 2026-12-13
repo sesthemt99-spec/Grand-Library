@@ -44,4 +44,47 @@ void main() {
     expect(ReaderSettings.instance.lastPage('/b/책2.zip'), 3);
     expect(() => lib.importJson('{"x":1}'), throwsFormatException);
   });
+
+  test('여러 권 태그 일괄 추가 · 빼기 · 이름 바꾸기 · 지우기', () {
+    final lib = LibraryStore.instance;
+    for (final p in ['/c/1.zip', '/c/2.zip', '/c/3.zip']) {
+      lib.touch(p, pageCount: 1);
+    }
+    lib.addTags(['/c/1.zip', '/c/2.zip'], ['액션', ' 판타지 ']);
+    expect(lib.tagCounts(['/c/1.zip', '/c/2.zip', '/c/3.zip']),
+        {'액션': 2, '판타지': 2});
+    lib.removeTagFrom(['/c/1.zip'], '액션');
+    expect(lib['/c/1.zip']!.tags, ['판타지']);
+    lib.toggleFavoriteTag('판타지');
+    lib.renameTag('판타지', 'Fantasy');
+    expect(lib['/c/2.zip']!.tags, ['fantasy', '액션']);
+    expect(lib.favoriteTags, contains('fantasy'));
+    lib.deleteTag('fantasy');
+    expect(lib.allTags.map((e) => e.key), ['액션']);
+    expect(lib.favoriteTags, isNot(contains('fantasy')));
+    lib.setFavorite(['/c/1.zip', '/c/3.zip'], true);
+    expect(lib.query(favoritesOnly: true).length, 2);
+    lib.setSort(LibrarySort.title);
+    expect(lib.sort, LibrarySort.title);
+  });
+
+  test('추천 칩을 누르면 검색어에 바로 반영', () {
+    // 입력 중인 단어를 태그로 완성
+    expect(LibraryQuery.applyTag('원피스 판', '판타지'), '원피스 tag:판타지 ');
+    expect(LibraryQuery.applyTag('tag:액', '액션'), 'tag:액션 ');
+    // 띄어쓴 뒤에는 뒤에 붙이기
+    expect(LibraryQuery.applyTag('원피스 ', '판타지'), '원피스 tag:판타지 ');
+    expect(LibraryQuery.applyTag('', '완결'), 'tag:완결 ');
+    // 관계없는 단어는 남겨 둠
+    expect(LibraryQuery.applyTag('원피스', '액션'), '원피스 tag:액션 ');
+    // 같은 태그는 두 번 넣지 않음, 반대 부호는 바꿈
+    expect(LibraryQuery.applyTag('tag:액션 ', '액션'), 'tag:액션 ');
+    expect(LibraryQuery.applyTag('tag:공포 ', '공포', exclude: true),
+        '-tag:공포 ');
+    // 칩의 x
+    expect(LibraryQuery.removeTag('원피스 tag:액션 -tag:공포', '액션'),
+        '원피스 -tag:공포 ');
+    expect(LibraryQuery.removeTag('tag:액션', '액션'), '');
+  });
 }
+

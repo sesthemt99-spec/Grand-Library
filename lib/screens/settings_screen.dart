@@ -112,6 +112,57 @@ class SettingsScreen extends StatelessWidget {
               onChanged: (v) => s.update((s) => s.maxZoom = v),
             ),
           ),
+          const _Header('자동 넘기기 (이미지 · 웹 뷰어)'),
+          ListTile(
+            leading: Icon(s.autoTurnDirection == AutoTurnDirection.forward
+                ? Icons.skip_next
+                : Icons.skip_previous),
+            title: const Text('넘기는 방향'),
+            trailing: SegmentedButton<AutoTurnDirection>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                    value: AutoTurnDirection.forward, label: Text('앞장 (다음)')),
+                ButtonSegment(
+                    value: AutoTurnDirection.backward, label: Text('뒷장 (이전)')),
+              ],
+              selected: {s.autoTurnDirection},
+              onSelectionChanged: (v) =>
+                  s.update((s) => s.autoTurnDirection = v.first),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.timer_outlined),
+            title: Text('넘기기 간격 ${s.autoTurnSeconds}초'),
+            subtitle: Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final p in autoTurnPresets)
+                ChoiceChip(
+                  label: Text('$p초'),
+                  selected: s.autoTurnSeconds == p,
+                  onSelected: (_) => s.update((s) => s.autoTurnSeconds = p),
+                ),
+            ]),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.repeat),
+            title: const Text('끝에 닿으면 반복'),
+            subtitle: Text(s.autoTurnLoop
+                ? '앞장은 마지막 쪽 → 첫 쪽, 뒷장은 첫 쪽 → 마지막 쪽으로 이어서 넘겨요'
+                : '앞장은 마지막 쪽, 뒷장은 첫 쪽에서 멈춰요'),
+            value: s.autoTurnLoop,
+            onChanged: (v) => s.update((s) => s.autoTurnLoop = v),
+          ),
+          const _Header('웹 뷰어'),
+          SwitchListTile(
+            secondary: const Icon(Icons.arrow_back),
+            title: const Text('뒤로가기로 바로 닫기'),
+            subtitle: Text(s.backClosesViewer
+                ? '뒤로가기를 누르면 사이트 안 페이지를 되감지 않고 바로 목록으로 돌아가요. '
+                    '사이트 안 뒤로는 위쪽 ← 버튼으로.'
+                : '뒤로가기를 누르면 사이트 안에서 한 단계씩 뒤로 가고, 처음 페이지에서 닫혀요.'),
+            value: s.backClosesViewer,
+            onChanged: (v) => s.update((s) => s.backClosesViewer = v),
+          ),
           const _Header('보안'),
           SwitchListTile(
             secondary: const Icon(Icons.lock_outline),

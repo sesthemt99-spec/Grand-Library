@@ -62,7 +62,7 @@ class _KeepScreenOnState extends State<KeepScreenOn> {
 
 /// 빠른 설정 시트: 뷰어 메뉴에서 열어 밝기 필터·자동 스크롤 속도를 바로 조절
 Future<void> showQuickAssistSheet(BuildContext context,
-    {bool showReaderOptions = false}) {
+    {bool showReaderOptions = false, bool showAutoTurn = false}) {
   final s = ReaderSettings.instance;
   return showModalBottomSheet(
     context: context,
@@ -119,6 +119,43 @@ Future<void> showQuickAssistSheet(BuildContext context,
               selected: {s.direction},
               onSelectionChanged: (v) =>
                   s.update((s) => s.direction = v.first),
+            ),
+          ],
+          if (showReaderOptions || showAutoTurn) ...[
+            const Divider(),
+            Text(showReaderOptions
+                ? '자동 넘기기'
+                : '자동 넘기기 (화면 높이만큼 아래/위로)'),
+            const SizedBox(height: 6),
+            SegmentedButton<AutoTurnDirection>(
+              segments: const [
+                ButtonSegment(
+                    value: AutoTurnDirection.forward,
+                    icon: Icon(Icons.skip_next),
+                    label: Text('앞장 (다음 쪽)')),
+                ButtonSegment(
+                    value: AutoTurnDirection.backward,
+                    icon: Icon(Icons.skip_previous),
+                    label: Text('뒷장 (이전 쪽)')),
+              ],
+              selected: {s.autoTurnDirection},
+              onSelectionChanged: (v) =>
+                  s.update((s) => s.autoTurnDirection = v.first),
+            ),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final p in autoTurnPresets)
+                ChoiceChip(
+                  label: Text('$p초'),
+                  selected: s.autoTurnSeconds == p,
+                  onSelected: (_) => s.update((s) => s.autoTurnSeconds = p),
+                ),
+            ]),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('끝에 닿으면 반복'),
+              value: s.autoTurnLoop,
+              onChanged: (v) => s.update((s) => s.autoTurnLoop = v),
             ),
           ],
         ],

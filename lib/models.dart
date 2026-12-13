@@ -59,8 +59,8 @@ const builtInSites = <Site>[
   Site(
     id: 'mangamillion',
     name: 'MANGA MILLION',
-    url: 'https://mangamillion.shueisha.co.jp/en/manga-list',
-    description: '슈에이샤 공식 (영문)',
+    url: 'https://mangamillion.shueisha.co.jp/',
+    description: '슈에이샤 공식 · 기간 한정 무료 (다국어)',
     color: 0xFF2D2A8C,
   ),
   Site(
@@ -80,14 +80,14 @@ const builtInSites = <Site>[
   Site(
     id: 'ridi',
     name: '리디',
-    url: 'https://ridibooks.com/webtoon/recommendation',
+    url: 'https://ridibooks.com/webtoon',
     description: '웹툰 · 만화 · 전자책',
     color: 0xFF1F8CE6,
   ),
   Site(
     id: 'mangaplus',
     name: 'MANGA Plus',
-    url: 'https://mangaplus.shueisha.co.jp',
+    url: 'https://mangaplus.shueisha.co.jp/',
     description: '점프 연재작 동시 공개 (영문)',
     color: 0xFFD6001C,
   ),
