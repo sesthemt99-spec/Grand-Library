@@ -1,0 +1,23 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock
+
+# 플랫폼 폴더는 flutter create 로 생성 (README 참고)
+/android/
+/ios/
+/windows/
+/macos/
+/linux/
+/web/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+.DS_Store
