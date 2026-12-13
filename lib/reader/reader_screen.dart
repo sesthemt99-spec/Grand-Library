@@ -1,11 +1,15 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../assist/assist_overlay.dart';
+import '../assist/display_filter.dart';
 import 'local_book.dart';
 import 'reader_settings.dart';
+import 'spread.dart';
+import 'tap_zones.dart';
 
 /// 내 파일(폴더/ZIP/CBZ)을 보는 이미지 뷰어.
 /// - 페이지 모드(좌→우 / 우→좌) · 세로 스크롤(웹툰) 모드
@@ -13,8 +17,12 @@ import 'reader_settings.dart';
 /// - 페이지 슬라이더, 이어보기, 자동 스크롤, 어둡게/블루라이트 필터, 화면 꺼짐 방지
 /// - 상태 표시: 쪽 · 확대 배율 · 자동 스크롤 · 화면 켜짐 유지를 칩으로 보여 줌
 /// - 자동 넘기기: 앞장(다음 쪽)/뒷장(이전 쪽), 간격(초), 끝에서 멈춤/반복
-/// - PC 키보드: ←/→, PageUp/PageDown, Space, Home/End, +/−/0(확대),
-///   A(자동 스크롤), T(자동 넘기기), R(자동 넘기기 방향 바꾸기)
+/// - 가로 2쪽 펼침(표지 단독 옵션), 작품별 읽기 방향 저장
+/// - 터치존: 왼쪽/오른쪽/위/아래/가운데 칸마다 동작 설정 (설정 화면)
+/// - 키보드: ←/→ 쪽, ↑/↓ 조금 스크롤(세로) 또는 쪽, Space/PageDown 한 화면·다음,
+///   Shift+Space/PageUp 한 화면 위·이전, Home/End, +/−/0(확대), M(메뉴),
+///   A(자동 스크롤), T(자동 넘기기), R(자동 넘기기 방향), D(이 작품 읽기 방향), Esc(닫기)
+/// - 마우스: 휠로 쪽 넘기기(페이지 모드), Ctrl+휠 확대, 뒤로/앞으로 버튼, 오른쪽 클릭 메뉴
 class ReaderScreen extends StatefulWidget {
   final LocalBook book;
   const ReaderScreen({super.key, required this.book});
@@ -42,7 +50,62 @@ class _ReaderScreenState extends State<ReaderScreen> {
   double _turnProgress = 0; // 다음 넘김까지 0 → 1
 
   int get _count => widget.book.pages.length;
-  bool get _rtl => s.direction == ReadDirection.rtl;
+
+  /// 이 작품의 읽기 방향 (작품별로 저장, 없으면 기본 방향)
+  late ReadDirection _dir = s.directionFor(widget.book.path);
+  bool get _rtl => _dir == ReadDirection.rtl;
+
+  // ---------- 2쪽 펼침 ----------
+  bool _spreadOn = false; // 지금 2쪽으로 보이는지 (화면 방향 · 설정에 따라)
+  List<List<int>>? _spreadsCache;
+  bool? _spreadsCover;
+  List<List<int>> get _spreads {
+    if (_spreadsCache == null || _spreadsCover != s.coverAlone) {
+      final changed = _spreadsCache != null;
+      _spreadsCover = s.coverAlone;
+      _spreadsCache = buildSpreads(_count, coverAlone: s.coverAlone);
+      // 묶음이 바뀌면(표지 혼자 켜고 끄기) 보던 쪽이 든 펼침으로 다시 맞춤
+      if (changed) _resyncPager();
+    }
+    return _spreadsCache!;
+  }
+
+  bool get _byUnit => _paged && _spreadOn;
+
+  /// 넘김 단위(쪽 또는 펼침) 개수와 변환
+  int get _unitCount => _byUnit ? _spreads.length : _count;
+  int _unitOf(int page) => _byUnit ? spreadIndexOf(_spreads, page) : page;
+  int _firstOf(int unit) => _byUnit ? _spreads[unit].first : unit;
+  int get _curUnit => _unitOf(_page);
+
+  /// 화면에 보이는 쪽 표시: '3' 또는 '2-3'
+  String get _pageLabel {
+    if (!_byUnit) return '${_page + 1}';
+    final sp = _spreads[_curUnit];
+    return sp.length == 2 ? '${sp[0] + 1}-${sp[1] + 1}' : '${sp[0] + 1}';
+  }
+
+  void _applySpread(bool on) {
+    if (on == _spreadOn) return;
+    _spreadOn = on;
+    _resyncPager();
+  }
+
+  void _resyncPager() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pager.hasClients || !_paged) return;
+      final unit = _unitOf(_page);
+      if (_pager.page?.round() != unit) _pager.jumpToPage(unit);
+      setState(() => _page = _firstOf(unit));
+    });
+  }
+
+  void _toggleBookDirection() {
+    final d = _rtl ? ReadDirection.ltr : ReadDirection.rtl;
+    setState(() => _dir = d);
+    s.setBookDirection(widget.book.path, d); // 이 작품에만 저장
+  }
+
   bool get _paged => s.mode == ReadMode.paged;
   bool get _auto => _autoTimer != null;
   bool get _turning => _turnTimer != null;
@@ -93,7 +156,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
     page = page.clamp(0, _count - 1);
     if (_paged) {
       _resetZoom();
-      _pager.jumpToPage(page);
+      final unit = _unitOf(page);
+      if (_pager.hasClients) _pager.jumpToPage(unit);
+      page = _firstOf(unit);
     } else {
       _jumpVertical(page);
     }
@@ -103,8 +168,38 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _turnElapsedMs = 0;
   }
 
-  void _next() => _go(_page + 1);
-  void _prev() => _go(_page - 1);
+  void _next() => _byUnit
+      ? _go(_firstOf((_curUnit + 1).clamp(0, _unitCount - 1)))
+      : _go(_page + 1);
+  void _prev() => _byUnit
+      ? _go(_firstOf((_curUnit - 1).clamp(0, _unitCount - 1)))
+      : _go(_page - 1);
+
+  /// 세로 모드에서 한 화면(90%)만큼 위/아래로. 페이지 모드면 쪽 넘김.
+  void _screen(int dir) {
+    if (_paged) return dir > 0 ? _next() : _prev();
+    if (!_scroll.hasClients) return;
+    final p = _scroll.position;
+    _scroll.animateTo(
+      (p.pixels + dir * p.viewportDimension * 0.9)
+          .clamp(p.minScrollExtent, p.maxScrollExtent),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
+  /// 방향키 ↑/↓: 세로 모드는 조금씩, 페이지 모드는 쪽 넘김
+  void _nudge(int dir) {
+    if (_paged) return dir > 0 ? _next() : _prev();
+    if (!_scroll.hasClients) return;
+    final p = _scroll.position;
+    _scroll.animateTo(
+      (p.pixels + dir * p.viewportDimension * 0.15)
+          .clamp(p.minScrollExtent, p.maxScrollExtent),
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
+    );
+  }
 
   // 세로 모드: 각 페이지 높이가 달라서 대략 위치(비율)로 이동
   void _jumpVertical(int page) {
@@ -189,16 +284,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (_count < 2) return;
     // 끝(처음) 쪽에서 반복 없이 시작하면 곧바로 멈추므로, 반대쪽 끝에서 시작
     final next = nextAutoTurnPage(
-        current: _page,
-        count: _count,
+        current: _curUnit,
+        count: _unitCount,
         direction: s.autoTurnDirection,
         loop: s.autoTurnLoop);
     if (next == null) _go(_forward ? 0 : _count - 1);
     if (_auto) _stopAuto(); // 자동 스크롤과 동시에 돌지 않게
     _turnElapsedMs = 0;
     _turnProgress = 0;
-    _turnTimer = Timer.periodic(
-        const Duration(milliseconds: _turnTickMs), _onTurnTick);
+    _turnTimer =
+        Timer.periodic(const Duration(milliseconds: _turnTickMs), _onTurnTick);
     setState(() => _ui = false);
   }
 
@@ -212,18 +307,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
       return;
     }
     final next = nextAutoTurnPage(
-        current: _page,
-        count: _count,
+        current: _curUnit,
+        count: _unitCount,
         direction: s.autoTurnDirection,
         loop: s.autoTurnLoop);
     if (next == null) {
       _stopTurn();
-      _toast(_forward
-          ? '마지막 쪽이라 자동 넘기기를 멈췄어요.'
-          : '첫 쪽이라 자동 넘기기를 멈췄어요.');
+      _toast(_forward ? '마지막 쪽이라 자동 넘기기를 멈췄어요.' : '첫 쪽이라 자동 넘기기를 멈췄어요.');
       return;
     }
-    _go(next);
+    _go(_firstOf(next));
     setState(() => _turnProgress = 0);
   }
 
@@ -265,23 +358,100 @@ class _ReaderScreenState extends State<ReaderScreen> {
       s.autoScrollSpeed = (s.autoScrollSpeed + delta).clamp(10.0, 400.0));
 
   // ---------- 탭 영역 ----------
+  /// 터치존: 누른 칸에 정해 둔 동작 (설정 > 터치존). 확대 중이거나 터치존을
+  /// 끈 경우엔 메뉴만 보이기/숨기기.
   void _onTapUp(TapUpDetails d, BoxConstraints c) {
-    if (_paged && s.tapZones && !_zoomed) {
-      final x = d.localPosition.dx / c.maxWidth;
-      if (x < 0.3) return _rtl ? _next() : _prev();
-      if (x > 0.7) return _rtl ? _prev() : _next();
-    }
-    setState(() => _ui = !_ui);
+    if (!s.tapZones || _zoomed) return _toggleMenu();
+    final zone = tapZoneAt(
+        d.localPosition.dx / c.maxWidth, d.localPosition.dy / c.maxHeight);
+    _runTap(tapActionFor(s.tapZoneActions, zone,
+        rtl: _rtl && _paged, swapForRtl: s.swapZonesForRtl));
   }
 
-  Widget _image(BookPage pg, {BoxFit fit = BoxFit.contain}) {
+  void _runTap(TapAction a) {
+    switch (a) {
+      case TapAction.none:
+        return;
+      case TapAction.nextPage:
+        _next();
+      case TapAction.prevPage:
+        _prev();
+      case TapAction.screenDown:
+        _screen(1);
+      case TapAction.screenUp:
+        _screen(-1);
+      case TapAction.toggleMenu:
+        _toggleMenu();
+    }
+  }
+
+  void _toggleMenu() => setState(() => _ui = !_ui);
+
+  // ---------- 마우스 ----------
+  DateTime _lastWheel = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _onPointerSignal(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent) return;
+    final dy = e.scrollDelta.dy;
+    if (dy == 0) return;
+    // Ctrl + 휠 = 확대/축소
+    if (HardwareKeyboard.instance.isControlPressed) {
+      _zoomBy(dy < 0 ? 1.1 : 1 / 1.1);
+      return;
+    }
+    // 페이지 모드: 휠 한 번에 한 쪽 (너무 빨리 넘어가지 않게 0.25초 간격)
+    if (_paged && !_zoomed && s.wheelTurnsPages) {
+      final now = DateTime.now();
+      if (now.difference(_lastWheel).inMilliseconds < 250) return;
+      _lastWheel = now;
+      dy > 0 ? _next() : _prev();
+    }
+    // 세로 모드는 목록이 직접 스크롤해요
+  }
+
+  void _onPointerDown(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.mouse) return;
+    if (e.buttons & kBackMouseButton != 0) {
+      _prev();
+    } else if (e.buttons & kForwardMouseButton != 0) {
+      _next();
+    } else if (e.buttons & kSecondaryMouseButton != 0) {
+      _toggleMenu();
+    }
+  }
+
+  /// 펼침 한 장: 두 쪽을 가운데로 모아 나란히 (오→왼이면 순서를 바꿔요)
+  Widget _spreadView(int unit) {
+    final sp = _spreads[unit];
+    if (sp.length == 1) return _image(widget.book.pages[sp.first]);
+    final order = _rtl ? sp.reversed.toList() : sp;
+    return Row(children: [
+      Expanded(
+        child: _image(widget.book.pages[order[0]],
+            alignment: Alignment.centerRight),
+      ),
+      Expanded(
+        child: _image(widget.book.pages[order[1]],
+            alignment: Alignment.centerLeft),
+      ),
+    ]);
+  }
+
+  Widget _image(BookPage pg,
+      {BoxFit fit = BoxFit.contain, Alignment alignment = Alignment.center}) {
     Widget err(BuildContext _, Object __, StackTrace? ___) =>
         const Center(child: Icon(Icons.broken_image_outlined, size: 48));
     return pg.file != null
         ? Image.file(pg.file!,
-            fit: fit, errorBuilder: err, gaplessPlayback: true)
+            fit: fit,
+            alignment: alignment,
+            errorBuilder: err,
+            gaplessPlayback: true)
         : Image.memory(pg.bytes!,
-            fit: fit, errorBuilder: err, gaplessPlayback: true);
+            fit: fit,
+            alignment: alignment,
+            errorBuilder: err,
+            gaplessPlayback: true);
   }
 
   Widget _pagedView(BoxConstraints c) => GestureDetector(
@@ -294,15 +464,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
           child: PageView.builder(
             controller: _pager,
             reverse: _rtl,
-            itemCount: _count,
+            itemCount: _unitCount,
             // 확대 중에는 옆으로 밀어도 페이지가 넘어가지 않게
             physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
             onPageChanged: (i) {
               _resetZoom();
-              setState(() => _page = i);
-              s.saveLastPage(widget.book.path, i);
+              final page = _firstOf(i.clamp(0, _unitCount - 1));
+              setState(() => _page = page);
+              s.saveLastPage(widget.book.path, page);
+              _turnElapsedMs = 0;
             },
-            itemBuilder: (_, i) => _image(widget.book.pages[i]),
+            itemBuilder: (_, i) =>
+                _byUnit ? _spreadView(i) : _image(widget.book.pages[i]),
           ),
         ),
       );
@@ -336,13 +509,22 @@ class _ReaderScreenState extends State<ReaderScreen> {
     return KeepScreenOn(
       child: CallbackShortcuts(
         bindings: {
+          // ←/→: 화면에서 그쪽 방향 (오→왼 읽기면 ←가 다음)
           const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-              _rtl ? _prev() : _next(),
+              _rtl && _paged ? _prev() : _next(),
           const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-              _rtl ? _next() : _prev(),
-          const SingleActivator(LogicalKeyboardKey.pageDown): _next,
-          const SingleActivator(LogicalKeyboardKey.space): _next,
-          const SingleActivator(LogicalKeyboardKey.pageUp): _prev,
+              _rtl && _paged ? _next() : _prev(),
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () => _nudge(1),
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () => _nudge(-1),
+          const SingleActivator(LogicalKeyboardKey.pageDown): () => _screen(1),
+          const SingleActivator(LogicalKeyboardKey.space): () => _screen(1),
+          const SingleActivator(LogicalKeyboardKey.pageUp): () => _screen(-1),
+          const SingleActivator(LogicalKeyboardKey.space, shift: true): () =>
+              _screen(-1),
+          const SingleActivator(LogicalKeyboardKey.keyM): _toggleMenu,
+          const SingleActivator(LogicalKeyboardKey.keyD): _toggleBookDirection,
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              Navigator.of(context).maybePop(),
           const SingleActivator(LogicalKeyboardKey.home): () => _go(0),
           const SingleActivator(LogicalKeyboardKey.end): () => _go(_count - 1),
           const SingleActivator(LogicalKeyboardKey.equal): () => _zoomBy(1.25),
@@ -361,9 +543,25 @@ class _ReaderScreenState extends State<ReaderScreen> {
             appBar: _ui ? _appBar() : null,
             body: LayoutBuilder(builder: (_, c) {
               _viewport = c.biggest;
+              _applySpread(useSpread(s.spreadMode,
+                  width: c.maxWidth, height: c.maxHeight));
+              Widget content = _paged ? _pagedView(c) : _verticalView(c);
+              // 화면 반전 · 대비 (그림에만 적용, 메뉴는 그대로)
+              if (!isIdentityFilter(invert: s.invert, contrast: s.contrast)) {
+                content = ColorFiltered(
+                  colorFilter: ColorFilter.matrix(displayColorMatrix(
+                      invert: s.invert, contrast: s.contrast)),
+                  child: content,
+                );
+              }
               return Stack(children: [
                 Positioned.fill(
-                    child: _paged ? _pagedView(c) : _verticalView(c)),
+                  child: Listener(
+                    onPointerSignal: _onPointerSignal,
+                    onPointerDown: _onPointerDown,
+                    child: content,
+                  ),
+                ),
                 const Positioned.fill(child: NightFilterOverlay()),
                 if (_ui) _bottomPanel() else _miniStatus(),
               ]);
@@ -383,8 +581,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
           IconButton(
             tooltip: _paged ? '세로 스크롤로 보기' : '페이지로 보기',
             icon: Icon(_paged ? Icons.view_day_outlined : Icons.auto_stories),
-            onPressed: () => s.update((s) =>
-                s.mode = _paged ? ReadMode.vertical : ReadMode.paged),
+            onPressed: () => s.update(
+                (s) => s.mode = _paged ? ReadMode.vertical : ReadMode.paged),
           ),
           IconButton(
             tooltip: '보기 설정',
@@ -421,7 +619,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               ),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 if (s.showPageNumber)
-                  Text('${_page + 1} / $_count', style: _miniText),
+                  Text('$_pageLabel / $_count', style: _miniText),
                 for (final w in icons) ...[const SizedBox(width: 8), w],
                 // 자동 스크롤·넘기기 중에는 화면을 숨겨도 바로 멈출 수 있게
                 if (_auto || _turning) ...[
@@ -557,10 +755,30 @@ class _ReaderScreenState extends State<ReaderScreen> {
         // 쪽 · 읽는 방향
         chip(
           icon: _paged ? Icons.auto_stories : Icons.view_day_outlined,
-          label: '${_page + 1} / $_count쪽'
+          label: '$_pageLabel / $_count쪽'
               '${_paged ? (_rtl ? ' · 오→왼' : ' · 왼→오') : ' · 세로'}',
-          tooltip: '현재 쪽 · 읽는 방향',
+          tooltip: '누르면 이 작품의 읽기 방향 바꾸기 (D) · 작품마다 저장돼요',
+          onTap: _paged ? _toggleBookDirection : null,
         ),
+        if (_paged) ...[
+          const SizedBox(width: 8),
+          // 2쪽 보기: 한 쪽씩 → 가로일 때 2쪽 → 항상 2쪽
+          chip(
+            icon: _spreadOn ? Icons.menu_book : Icons.crop_portrait,
+            label: s.spreadMode.label,
+            active: _spreadOn,
+            tooltip: '누르면 바뀌어요: 한 쪽씩 → 가로일 때 2쪽 → 항상 2쪽',
+            onTap: () => s.update((s) => s.spreadMode = SpreadMode
+                .values[(s.spreadMode.index + 1) % SpreadMode.values.length]),
+          ),
+          if (_spreadOn)
+            small(
+                s.coverAlone ? Icons.filter_1 : Icons.filter_2,
+                s.coverAlone
+                    ? '표지(첫 쪽) 혼자 보기 켜짐 (누르면 끔)'
+                    : '표지도 2쪽으로 (누르면 표지 혼자)',
+                () => s.update((s) => s.coverAlone = !s.coverAlone)),
+        ],
         const SizedBox(width: 8),
         // 확대
         small(Icons.zoom_out, '축소 (−)', _zoomed ? () => _zoomBy(0.8) : null),
@@ -603,8 +821,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
           tooltip: '자동 넘기기 시작/정지 (T)',
           onTap: _toggleTurn,
         ),
-        small(_forward ? Icons.fast_forward : Icons.fast_rewind,
-            _forward ? '지금: 앞장(다음 쪽) → 뒷장으로 바꾸기 (R)'
+        small(
+            _forward ? Icons.fast_forward : Icons.fast_rewind,
+            _forward
+                ? '지금: 앞장(다음 쪽) → 뒷장으로 바꾸기 (R)'
                 : '지금: 뒷장(이전 쪽) → 앞장으로 바꾸기 (R)',
             _flipTurnDirection),
         small(Icons.remove, '간격 짧게', () => _stepTurnSeconds(-1)),
@@ -623,10 +843,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
           ),
         ),
         small(Icons.add, '간격 길게', () => _stepTurnSeconds(1)),
-        small(s.autoTurnLoop ? Icons.repeat_on : Icons.repeat,
-            s.autoTurnLoop
-                ? '끝에 닿으면 반복 (누르면: 멈춤)'
-                : '끝에 닿으면 멈춤 (누르면: 반복)',
+        small(
+            s.autoTurnLoop ? Icons.repeat_on : Icons.repeat,
+            s.autoTurnLoop ? '끝에 닿으면 반복 (누르면: 멈춤)' : '끝에 닿으면 멈춤 (누르면: 반복)',
             () => s.update((s) => s.autoTurnLoop = !s.autoTurnLoop)),
         const SizedBox(width: 8),
         // 화면 꺼짐 방지

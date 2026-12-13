@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../reader/library_store.dart';
 
 import '../reader/reader_settings.dart';
+import '../reader/spread.dart';
+import '../reader/tap_zones.dart';
 import '../security/app_lock.dart';
 import '../store.dart';
 
@@ -51,11 +53,32 @@ class SettingsScreen extends StatelessWidget {
               onChanged: (v) => s.update((s) => s.nightFilter = v),
             ),
           ),
+          ListTile(
+            leading: const Icon(Icons.nightlight_outlined),
+            title: Text('야간 색온도 (블루라이트 줄이기) '
+                '${s.warmth == 0 ? '끔' : '${(s.warmth * 100).round()}%'}'),
+            subtitle: Slider(
+              value: s.warmth,
+              onChanged: (v) => s.update((s) => s.warmth = v),
+            ),
+          ),
           SwitchListTile(
-            secondary: const Icon(Icons.nightlight_outlined),
-            title: const Text('블루라이트 줄이기'),
-            value: s.warmFilter,
-            onChanged: (v) => s.update((s) => s.warmFilter = v),
+            secondary: const Icon(Icons.invert_colors),
+            title: const Text('화면 반전'),
+            subtitle: const Text('흰 바탕을 검게. 웹 페이지의 그림·영상은 원래 색으로 둬요'),
+            value: s.invert,
+            onChanged: (v) => s.update((s) => s.invert = v),
+          ),
+          ListTile(
+            leading: const Icon(Icons.contrast),
+            title: Text('대비 ${(s.contrast * 100).round()}%'),
+            subtitle: Slider(
+              value: s.contrast,
+              min: 0.5,
+              max: 1.5,
+              divisions: 20,
+              onChanged: (v) => s.update((s) => s.contrast = v),
+            ),
           ),
           ListTile(
             leading: const Icon(Icons.speed),
@@ -86,12 +109,13 @@ class SettingsScreen extends StatelessWidget {
             title: const Text('오른쪽에서 왼쪽으로 넘기기'),
             subtitle: const Text('일본 만화처럼 읽을 때'),
             value: s.direction == ReadDirection.rtl,
-            onChanged: (v) => s.update((s) => s.direction =
-                v ? ReadDirection.rtl : ReadDirection.ltr),
+            onChanged: (v) => s.update(
+                (s) => s.direction = v ? ReadDirection.rtl : ReadDirection.ltr),
           ),
           SwitchListTile(
             secondary: const Icon(Icons.touch_app_outlined),
-            title: const Text('화면 양옆 탭으로 넘기기'),
+            title: const Text('터치존 사용'),
+            subtitle: const Text('끄면 화면 어디를 눌러도 메뉴만 보이기/숨기기'),
             value: s.tapZones,
             onChanged: (v) => s.update((s) => s.tapZones = v),
           ),
@@ -111,6 +135,71 @@ class SettingsScreen extends StatelessWidget {
               divisions: 12,
               onChanged: (v) => s.update((s) => s.maxZoom = v),
             ),
+          ),
+          const _Header('가로 2쪽 보기 (이미지 뷰어 페이지 모드)'),
+          ListTile(
+            leading: const Icon(Icons.menu_book_outlined),
+            title: const Text('펼침 보기'),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: SegmentedButton<SpreadMode>(
+                showSelectedIcon: false,
+                segments: [
+                  for (final m in SpreadMode.values)
+                    ButtonSegment(value: m, label: Text(m.label)),
+                ],
+                selected: {s.spreadMode},
+                onSelectionChanged: (v) =>
+                    s.update((s) => s.spreadMode = v.first),
+              ),
+            ),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.filter_1),
+            title: const Text('표지(첫 쪽)는 혼자 보기'),
+            subtitle: const Text('켜면 [표지] [2·3] [4·5] … 처럼 묶여 책을 펼친 모양이 돼요'),
+            value: s.coverAlone,
+            onChanged: (v) => s.update((s) => s.coverAlone = v),
+          ),
+          const ListTile(
+            leading: Icon(Icons.swap_horiz),
+            title: Text('작품별 읽기 방향'),
+            subtitle: Text('뷰어 아래 쪽 표시 칩(또는 D 키)을 누르면 그 작품만 '
+                '왼→오 / 오→왼이 바뀌고 저장돼요. 위의 "오른쪽에서 왼쪽으로 넘기기"는 기본값이에요.'),
+          ),
+          const _Header('터치존 (화면 누르는 곳마다 동작)'),
+          _TapZoneEditor(settings: s),
+          SwitchListTile(
+            secondary: const Icon(Icons.compare_arrows),
+            title: const Text('오→왼 읽기에서 왼쪽/오른쪽 바꾸기'),
+            subtitle: const Text('일본 만화처럼 읽을 때 왼쪽을 누르면 다음 쪽'),
+            value: s.swapZonesForRtl,
+            onChanged: (v) => s.update((s) => s.swapZonesForRtl = v),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.public),
+            title: const Text('웹 뷰어에서도 터치존 쓰기'),
+            subtitle: const Text('링크·버튼·입력칸이 아닌 곳을 누를 때만 동작해요. '
+                '다음/이전 쪽은 한 화면 아래/위로, 메뉴는 전체화면 전환'),
+            value: s.webTapZones,
+            onChanged: (v) => s.update((s) => s.webTapZones = v),
+          ),
+          const _Header('키보드 · 마우스'),
+          SwitchListTile(
+            secondary: const Icon(Icons.mouse_outlined),
+            title: const Text('마우스 휠로 쪽 넘기기 (페이지 모드)'),
+            subtitle: const Text('Ctrl+휠은 확대/축소, 마우스 뒤로/앞으로 버튼은 이전/다음'),
+            value: s.wheelTurnsPages,
+            onChanged: (v) => s.update((s) => s.wheelTurnsPages = v),
+          ),
+          const ListTile(
+            leading: Icon(Icons.keyboard_outlined),
+            title: Text('단축키'),
+            subtitle: Text(
+                '←/→ 쪽 넘기기 · ↑/↓ 조금 스크롤 · Space/PageDown 한 화면 아래(다음) · '
+                'Shift+Space/PageUp 한 화면 위(이전) · Home/End 처음/끝 · +/−/0 확대 · '
+                'M 메뉴 · A 자동 스크롤 · T 자동 넘기기 · R 넘기기 방향 · D 이 작품 읽기 방향 · '
+                'Esc 닫기. 웹 뷰어: Alt+←/→ 사이트 안 이전/다음, F5 새로고침, F11 전체화면'),
           ),
           const _Header('자동 넘기기 (이미지 · 웹 뷰어)'),
           ListTile(
@@ -180,17 +269,30 @@ class SettingsScreen extends StatelessWidget {
           const _Header('데이터'),
           ListTile(
             leading: const Icon(Icons.upload_file),
-            title: const Text('서재 백업 내보내기'),
-            subtitle: Text('책 ${LibraryStore.instance.length}권의 제목·태그·즐겨찾기·이어보기 쪽 '
-                '(만화 파일은 포함하지 않아요)'),
-            onTap: () => _exportBackup(context),
+            title: const Text('서재 · 북마크 백업 내보내기'),
+            subtitle: Text(
+                '책 ${LibraryStore.instance.length}권(제목·태그·상태·즐겨찾기·이어보기 쪽)과 '
+                '웹 북마크 ${store.bookmarks.length}개(태그·상태·마지막 본 화). 만화 파일은 포함하지 않아요'),
+            onTap: () => _exportBackup(context, store),
           ),
           ListTile(
             leading: const Icon(Icons.download_for_offline_outlined),
-            title: const Text('서재 백업 가져오기'),
-            subtitle: const Text('같은 파일 경로의 책은 백업 내용으로 바뀌어요'),
-            onTap: () => _importBackup(context),
+            title: const Text('서재 · 북마크 백업 가져오기'),
+            subtitle: const Text('가져오기 전에 추가 · 변경될 항목 수를 먼저 보여 줘요'),
+            onTap: () => _importBackup(context, store),
           ),
+          Builder(builder: (context) {
+            final missing = LibraryStore.instance.missingBooks().length;
+            return ListTile(
+              leading: const Icon(Icons.cleaning_services_outlined),
+              title: const Text('찾을 수 없는 파일 정리'),
+              subtitle: Text(missing == 0
+                  ? '서재의 모든 파일이 기기에 있어요'
+                  : '옮기거나 지운 파일 $missing개를 서재 목록에서 빼요 (파일·다른 책은 그대로)'),
+              enabled: missing > 0,
+              onTap: () => _cleanupMissing(context),
+            );
+          }),
           ListTile(
             leading: const Icon(Icons.delete_sweep_outlined),
             title: const Text('최근 기록 모두 지우기'),
@@ -206,8 +308,8 @@ class SettingsScreen extends StatelessWidget {
             builder: (ctx) => ListTile(
               leading: const SizedBox(),
               title: const Text('라이선스 보기'),
-              onTap: () => showLicensePage(
-                  context: ctx, applicationName: '툰허브'),
+              onTap: () =>
+                  showLicensePage(context: ctx, applicationName: '툰허브'),
             ),
           ),
         ]),
@@ -216,9 +318,10 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-Future<void> _exportBackup(BuildContext context) async {
+Future<void> _exportBackup(BuildContext context, AppStore store) async {
   final messenger = ScaffoldMessenger.of(context);
-  final json = LibraryStore.instance.exportJson();
+  final json = LibraryStore.instance
+      .exportJson(webBookmarks: [for (final b in store.bookmarks) b.toJson()]);
   final d = DateTime.now();
   final name = 'toonhub-library-'
       '${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}.json';
@@ -239,8 +342,9 @@ Future<void> _exportBackup(BuildContext context) async {
   }
 }
 
-Future<void> _importBackup(BuildContext context) async {
+Future<void> _importBackup(BuildContext context, AppStore store) async {
   final messenger = ScaffoldMessenger.of(context);
+  final lib = LibraryStore.instance;
   try {
     final f = await FilePicker.pickFile(
         type: FileType.custom, allowedExtensions: ['json']);
@@ -248,11 +352,141 @@ Future<void> _importBackup(BuildContext context) async {
     final text = f.path != null
         ? await File(f.path!).readAsString()
         : utf8.decode(await f.readAsBytes());
-    final n = LibraryStore.instance.importJson(text);
-    messenger.showSnackBar(SnackBar(content: Text('책 $n권을 가져왔어요.')));
+    final p = lib.previewImport(text, webBookmarks: {
+      for (final b in store.bookmarks) b.url: b.toJson(),
+    });
+    if (!context.mounted) return;
+    final skipMissing = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => _ImportPreviewDialog(preview: p),
+    );
+    if (skipMissing == null) return; // 취소
+    var web = 0;
+    final n = lib.importJson(
+      text,
+      skipMissingFiles: skipMissing,
+      onWebBookmarks: (list) => web = store.importBookmarks(list),
+    );
+    messenger.showSnackBar(SnackBar(
+        content: Text('책 $n권${web > 0 ? ', 웹 북마크 $web개' : ''}를 가져왔어요.')));
   } catch (e) {
     messenger.showSnackBar(SnackBar(content: Text('가져오지 못했어요: $e')));
   }
+}
+
+/// 복원 미리보기: 추가 · 변경 · 그대로인 항목 수와 기기에 없는 파일 수.
+/// 확인을 누르면 '없는 파일 제외' 선택값을 돌려줘요 (취소는 null).
+class _ImportPreviewDialog extends StatefulWidget {
+  final BackupPreview preview;
+  const _ImportPreviewDialog({required this.preview});
+
+  @override
+  State<_ImportPreviewDialog> createState() => _ImportPreviewDialogState();
+}
+
+class _ImportPreviewDialogState extends State<_ImportPreviewDialog> {
+  late bool _skipMissing = widget.preview.booksMissingFiles > 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.preview;
+    Widget row(String label, int n, {Color? color}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(children: [
+            Expanded(child: Text(label)),
+            Text('$n',
+                style: TextStyle(fontWeight: FontWeight.w600, color: color)),
+          ]),
+        );
+    final cs = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('백업 가져오기 미리보기'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('서재의 책', style: Theme.of(context).textTheme.titleSmall),
+          row('새로 추가', p.booksAdded, color: cs.primary),
+          row('바뀜 (태그·상태·쪽 등)', p.booksChanged, color: cs.tertiary),
+          row('그대로', p.booksUnchanged),
+          if (p.booksMissingFiles > 0)
+            row('이 기기에 없는 파일', p.booksMissingFiles, color: cs.error),
+          const SizedBox(height: 12),
+          Text('웹 북마크', style: Theme.of(context).textTheme.titleSmall),
+          row('새로 추가', p.webAdded, color: cs.primary),
+          row('바뀜 (태그·상태·마지막 본 화)', p.webChanged, color: cs.tertiary),
+          row('그대로', p.webUnchanged),
+          if (p.booksMissingFiles > 0)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _skipMissing,
+              onChanged: (v) => setState(() => _skipMissing = v ?? false),
+              title: const Text('없는 파일의 책은 가져오지 않기'),
+            ),
+          if (p.totalChanges == 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('바뀌는 항목이 없어요.', style: TextStyle(color: cs.outline)),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context), child: const Text('취소')),
+        FilledButton(
+            onPressed: () => Navigator.pop(context, _skipMissing),
+            child: const Text('가져오기')),
+      ],
+    );
+  }
+}
+
+Future<void> _cleanupMissing(BuildContext context) async {
+  final lib = LibraryStore.instance;
+  final missing = lib.missingBooks();
+  if (missing.isEmpty) return;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('찾을 수 없는 파일 ${missing.length}개'),
+      content: SizedBox(
+        width: 360,
+        child: ListView(shrinkWrap: true, children: [
+          for (final b in missing.take(50))
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.broken_image_outlined),
+              title:
+                  Text(b.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle:
+                  Text(b.path, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          if (missing.length > 50) Text('… 외 ${missing.length - 50}개'),
+        ]),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('취소')),
+        FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('서재에서 빼기')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final gone = lib.removeMissing();
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    content: Text('${gone.length}개를 서재에서 뺐어요'),
+    action: SnackBarAction(
+      label: '되돌리기',
+      onPressed: () {
+        for (final (b, page) in gone) {
+          lib.restore(b, page);
+        }
+      },
+    ),
+  ));
 }
 
 class _Header extends StatelessWidget {
@@ -267,4 +501,99 @@ class _Header extends StatelessWidget {
                 color: Theme.of(context).colorScheme.primary,
                 fontWeight: FontWeight.w600)),
       );
+}
+
+/// 터치존 편집: 화면 모양 그대로 다섯 칸을 그리고, 칸을 누르면 동작을 골라요.
+class _TapZoneEditor extends StatelessWidget {
+  final ReaderSettings settings;
+  const _TapZoneEditor({required this.settings});
+
+  Future<void> _pick(BuildContext context, TapZone z) async {
+    final a = await showModalBottomSheet<TapAction>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text('${z.label} 칸을 누르면',
+                style: Theme.of(ctx).textTheme.titleMedium),
+          ),
+          for (final a in TapAction.values)
+            ListTile(
+              title: Text(a.label),
+              selected: settings.tapZoneActions[z] == a,
+              trailing: settings.tapZoneActions[z] == a
+                  ? const Icon(Icons.check)
+                  : null,
+              onTap: () => Navigator.pop(ctx, a),
+            ),
+        ]),
+      ),
+    );
+    if (a != null) settings.update((s) => s.tapZoneActions[z] = a);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    Widget cell(TapZone z) => Expanded(
+          child: InkWell(
+            onTap: () => _pick(context, z),
+            child: Container(
+              margin: const EdgeInsets.all(2),
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: z == TapZone.center
+                    ? cs.secondaryContainer
+                    : cs.primaryContainer,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              alignment: Alignment.center,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(z.label,
+                    style:
+                        TextStyle(fontSize: 11, color: cs.onPrimaryContainer)),
+                const SizedBox(height: 2),
+                Text(
+                  (settings.tapZoneActions[z] ?? TapAction.none).label,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ]),
+            ),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Column(children: [
+        AspectRatio(
+          aspectRatio: 4 / 3,
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            // 왼쪽 30% · 가운데 40% · 오른쪽 30%
+            Expanded(flex: 3, child: Column(children: [cell(TapZone.left)])),
+            Expanded(
+              flex: 4,
+              child: Column(children: [
+                cell(TapZone.top),
+                cell(TapZone.center),
+                cell(TapZone.bottom),
+              ]),
+            ),
+            Expanded(flex: 3, child: Column(children: [cell(TapZone.right)])),
+          ]),
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            icon: const Icon(Icons.restart_alt),
+            label: const Text('기본 배치로'),
+            onPressed: () => settings
+                .update((s) => s.tapZoneActions = Map.of(defaultTapZones)),
+          ),
+        ),
+      ]),
+    );
+  }
 }

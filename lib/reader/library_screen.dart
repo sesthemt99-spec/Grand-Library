@@ -460,7 +460,7 @@ class _LibraryPageState extends State<LibraryPage> {
                           : Icons.radio_button_unchecked,
                       color: selected ? cs.primary : cs.outline),
                 ),
-              _Cover(path: b.path, size: compact ? 44 : 104),
+              BookCover(path: b.path, size: compact ? 44 : 104),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -570,10 +570,10 @@ class _LibraryPageState extends State<LibraryPage> {
 }
 
 /// 표지 썸네일 (첫 페이지, 표시 크기에 맞춰 줄여서 메모리 절약)
-class _Cover extends StatelessWidget {
+class BookCover extends StatelessWidget {
   final String path;
   final double size;
-  const _Cover({required this.path, required this.size});
+  const BookCover({super.key, required this.path, required this.size});
 
   @override
   Widget build(BuildContext context) {
