@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
+import 'web/url_utils.dart';
 
 /// 서비스 목록, 책갈피, 최근 기록, 이어보기 위치, 테마를 기기에 저장
 class AppStore extends ChangeNotifier {
@@ -48,6 +49,39 @@ class AppStore extends ChangeNotifier {
     }
     final tm = _p.getInt('themeMode') ?? 0;
     themeMode = ThemeMode.values[tm.clamp(0, ThemeMode.values.length - 1)];
+    _repairSavedUrls();
+  }
+
+  /// 예전 버전에서 저장된 잘못된 주소 고치기
+  /// - 사용자 추가 서비스: 'https://https://x.com' 처럼 겹친 주소
+  /// - 이어보기: 로그인 콜백 · 다른 도메인 주소 (다시 열면 404)
+  void _repairSavedUrls() {
+    var changed = false;
+    customSites = [
+      for (final s in customSites)
+        () {
+          final fixed = normalizeUserUrl(s.url);
+          if (fixed == null || fixed == s.url) return s;
+          changed = true;
+          return Site(
+            id: s.id,
+            name: s.name,
+            url: fixed,
+            description: Uri.parse(fixed).host,
+            color: s.color,
+            custom: true,
+          );
+        }()
+    ];
+    if (changed) _writeList('customSites', customSites);
+    final before = lastUrl.length;
+    lastUrl.removeWhere((id, url) {
+      final site = siteById(id);
+      return site != null && !isResumableUrl(site.url, url);
+    });
+    if (lastUrl.length != before) {
+      _p.setString('lastUrl', jsonEncode(lastUrl));
+    }
   }
 
   List<T> _readList<T>(String key, T Function(Map<String, dynamic>) f) {
@@ -140,6 +174,21 @@ class AppStore extends ChangeNotifier {
     }
     _writeList('history', history);
     _p.setString('lastUrl', jsonEncode(lastUrl));
+    notifyListeners();
+  }
+
+  /// 더 이상 열리지 않는(404) 이어보기 위치를 지웁니다
+  void forgetLastUrl(String siteId) {
+    if (lastUrl.remove(siteId) == null) return;
+    _p.setString('lastUrl', jsonEncode(lastUrl));
+    notifyListeners();
+  }
+
+  void removeHistoryUrl(String url) {
+    final n = history.length;
+    history.removeWhere((h) => h.url == url);
+    if (history.length == n) return;
+    _writeList('history', history);
     notifyListeners();
   }
 

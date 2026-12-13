@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models.dart';
 import '../reader/library_screen.dart';
 import '../store.dart';
+import '../web/url_utils.dart';
 import 'settings_screen.dart';
 import 'viewer_screen.dart';
 
@@ -314,10 +315,9 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (ok != true) return;
-    var u = url.text.trim();
-    if (!u.startsWith('http://') && !u.startsWith('https://')) u = 'https://$u';
-    final parsed = Uri.tryParse(u);
-    if (parsed == null || parsed.host.isEmpty) {
+    final u = normalizeUserUrl(url.text);
+    final parsed = u == null ? null : Uri.parse(u);
+    if (u == null || parsed == null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('주소를 확인해 주세요.')));

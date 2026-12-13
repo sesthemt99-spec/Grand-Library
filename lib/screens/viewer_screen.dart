@@ -10,6 +10,7 @@ import '../assist/assist_overlay.dart';
 import '../models.dart';
 import '../reader/reader_settings.dart';
 import '../store.dart';
+import '../web/url_utils.dart';
 
 /// 각 서비스의 공식 웹사이트를 앱 안에서 여는 뷰어.
 /// 로그인 쿠키는 기기에 유지되므로 한 번 로그인하면 계속 유지돼요.
@@ -66,9 +67,26 @@ class _ViewerScreenState extends State<ViewerScreen> {
   };
 
   // ---------- PC 버전 보기 ----------
-  static const _desktopUA =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  /// PC 보기용 UA. 기기 웹뷰의 실제 Chrome 버전으로 만들어요 (initState에서 준비).
+  static String? _cachedDesktopUA;
+  String? _desktopUA = _cachedDesktopUA;
+
+  Future<void> _prepareDesktopUA() async {
+    if (_desktopUA != null) return;
+    var ua = '';
+    try {
+      ua = await InAppWebViewController.getDefaultUserAgent();
+    } catch (_) {}
+    _cachedDesktopUA = desktopUserAgentFrom(ua);
+    if (mounted) setState(() => _desktopUA = _cachedDesktopUA);
+  }
+
+  /// 애플 기기는 http 연결을 막으므로(ATS) https로 올려서 엽니다.
+  /// 안드로이드·Windows는 http를 그대로 열어요 (https가 없는 주소가 404 나지 않게).
+  bool get _mustUpgradeHttp =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS);
 
   late bool _desktop;
   late String _startUrl;
@@ -79,11 +97,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return s.shortestSide >= 600;
   }
 
-  /// m.comic.naver.com → comic.naver.com 처럼 모바일 전용 주소를 PC 주소로
-  String _desktopUrl(String url) {
-    final u = Uri.tryParse(url);
-    if (u == null || !u.host.startsWith('m.')) return url;
-    return u.replace(host: u.host.substring(2)).toString();
+  /// PC 보기 주소: 첫 화면일 때만 m.을 떼고, 나머지는 사이트의 리다이렉트에 맡김
+  String _desktopUrl(String url) => desktopUrlFor(url);
+
+  /// 이어보기·기록 저장 (로그인 콜백, 다른 도메인 주소는 저장하지 않음)
+  void _record() {
+    if (isResumableUrl(widget.site.url, _url)) {
+      store.recordVisit(widget.site.id, _title, _url);
+    }
   }
 
   @override
@@ -91,8 +112,16 @@ class _ViewerScreenState extends State<ViewerScreen> {
     super.initState();
     _desktop = _isMobile &&
         (store.desktopPref[widget.site.id] ?? _isTablet);
-    _startUrl = _desktop ? _desktopUrl(widget.initialUrl) : widget.initialUrl;
+    // 저장된 주소가 깨졌거나(호스트 없음) 다른 도메인이면 서비스 첫 화면으로
+    final init = Uri.tryParse(widget.initialUrl);
+    final start = (init != null &&
+            init.host.isNotEmpty &&
+            (init.scheme == 'https' || init.scheme == 'http'))
+        ? widget.initialUrl
+        : widget.site.url;
+    _startUrl = _desktop ? _desktopUrl(start) : start;
     _url = _startUrl;
+    _prepareDesktopUA();
   }
 
   void _toggleDesktop() {
@@ -156,8 +185,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
       InAppWebViewController c, NavigationAction action) async {
     final uri = action.request.url;
     if (uri == null) return NavigationActionPolicy.ALLOW;
-    // http:// 링크는 https:// 로 바꿔서 연다 (안드로이드는 http 연결을 막음)
-    if (uri.scheme == 'http' && (action.isForMainFrame)) {
+    // 애플 기기만 http → https (안드로이드는 http 허용으로 빌드돼 그대로 엶)
+    if (uri.scheme == 'http' && action.isForMainFrame && _mustUpgradeHttp) {
       await c.loadUrl(urlRequest: URLRequest(url: _toHttps(uri)));
       return NavigationActionPolicy.CANCEL;
     }
@@ -168,9 +197,19 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return NavigationActionPolicy.CANCEL;
   }
 
-  WebUri _toHttps(Uri u) =>
-      WebUri(u.replace(scheme: 'https', port: u.port == 80 ? 443 : u.port)
-          .toString());
+  /// 포트는 지정된 경우만 유지 (기본 포트 80을 443으로 바꾸면 주소가 'x.com:443'이 되지 않게)
+  WebUri _toHttps(Uri u) {
+    final keepPort = u.hasPort && u.port != 80;
+    return WebUri(Uri(
+      scheme: 'https',
+      userInfo: u.userInfo,
+      host: u.host,
+      port: keepPort ? u.port : null,
+      path: u.path,
+      query: u.hasQuery ? u.query : null,
+      fragment: u.hasFragment ? u.fragment : null,
+    ).toString());
+  }
 
   Future<bool> _tryLaunch(String s) async {
     try {
@@ -185,23 +224,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
   /// 웹 주소로 대신 열 수 있으면 앱 안에서 열고, 아니면 설치된 앱으로 넘긴다.
   Future<void> _handleAppLink(InAppWebViewController c, String s) async {
     if (s.startsWith('intent:')) {
-      final fb = RegExp(r'S\.browser_fallback_url=([^;]+)').firstMatch(s);
-      if (fb != null) {
-        await c.loadUrl(
-            urlRequest:
-                URLRequest(url: WebUri(Uri.decodeComponent(fb.group(1)!))));
+      final t = parseIntentUrl(s);
+      // 앱이 있으면 앱으로, 없으면 웹 대체 주소로
+      if (t?.appUrl != null && await _tryLaunch(t!.appUrl!)) return;
+      if (t?.webUrl != null) {
+        await c.loadUrl(urlRequest: URLRequest(url: WebUri(t!.webUrl!)));
         return;
-      }
-      final hash = s.indexOf('#Intent;');
-      final scheme = RegExp(r'[;#]scheme=([^;]+)').firstMatch(s)?.group(1);
-      if (hash > 0 && scheme != null) {
-        final body = s.substring('intent:'.length, hash); // //host/path?query
-        if (scheme == 'http' || scheme == 'https') {
-          await c.loadUrl(
-              urlRequest: URLRequest(url: WebUri('$scheme:$body')));
-          return;
-        }
-        if (await _tryLaunch('$scheme:$body')) return;
       }
       _toast('이 링크는 앱 전용이라 열 수 없어요.');
       return;
@@ -222,8 +250,15 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<bool?> _onCreateWindow(
       InAppWebViewController c, CreateWindowAction action) async {
     final uri = action.request.url;
-    if (uri == null) return false;
-    if (uri.scheme == 'http') {
+    // window.open('') / about:blank 로 먼저 창을 만들고 나중에 주소를 넣는 경우,
+    // 빈 페이지로 현재 화면을 덮지 않도록 무시합니다.
+    if (uri == null ||
+        uri.toString().isEmpty ||
+        uri.scheme == 'about' ||
+        uri.scheme == 'javascript') {
+      return false;
+    }
+    if (uri.scheme == 'http' && _mustUpgradeHttp) {
       await c.loadUrl(urlRequest: URLRequest(url: _toHttps(uri)));
     } else if (_webSchemes.contains(uri.scheme)) {
       await c.loadUrl(urlRequest: URLRequest(url: uri));
@@ -231,6 +266,32 @@ class _ViewerScreenState extends State<ViewerScreen> {
       await _handleAppLink(c, uri.toString());
     }
     return false;
+  }
+
+  /// 페이지가 404·410이면: 이어보기 위치였다면 지우고, 첫 화면으로 갈 수 있게 안내
+  void _onHttpError(InAppWebViewController c, WebResourceRequest req,
+      WebResourceResponse res) {
+    if (req.isForMainFrame == false) return;
+    final code = res.statusCode ?? 0;
+    if (code != 404 && code != 410) return;
+    final url = req.url.toString();
+    if (store.lastUrl[widget.site.id] == url) {
+      store.forgetLastUrl(widget.site.id);
+    }
+    store.removeHistoryUrl(url);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        duration: const Duration(seconds: 6),
+        content: Text('페이지를 찾을 수 없어요 ($code). '
+            '주소가 바뀌었거나 없어진 페이지예요.'),
+        action: SnackBarAction(
+          label: '첫 화면',
+          onPressed: () => c.loadUrl(
+              urlRequest: URLRequest(url: WebUri(widget.site.url))),
+        ),
+      ));
   }
 
   void _onError(InAppWebViewController c, WebResourceRequest req,
@@ -386,11 +447,16 @@ class _ViewerScreenState extends State<ViewerScreen> {
           child: Scaffold(
             appBar: _immersive ? null : _appBar(),
             body: Stack(children: [
+              // PC 보기는 PC용 UA가 준비된 뒤에 열어야 모바일 주소로 갔다가
+              // 다시 바뀌는 일(잘못된 리다이렉트)이 없어요.
+              if (_desktop && _desktopUA == null)
+                const Center(child: CircularProgressIndicator())
+              else
               InAppWebView(
                 key: ValueKey(_desktop),
                 initialUrlRequest: URLRequest(url: WebUri(_startUrl)),
                 initialSettings: InAppWebViewSettings(
-                  userAgent: _desktop ? _desktopUA : '',
+                  userAgent: _desktop ? (_desktopUA ?? '') : '',
                   preferredContentMode: _desktop
                       ? UserPreferredContentMode.DESKTOP
                       : UserPreferredContentMode.RECOMMENDED,
@@ -415,17 +481,18 @@ class _ViewerScreenState extends State<ViewerScreen> {
                 shouldOverrideUrlLoading: _onNavigate,
                 onCreateWindow: _onCreateWindow,
                 onReceivedError: _onError,
+                onReceivedHttpError: _onHttpError,
                 onProgressChanged: (c, p) =>
                     setState(() => _progress = p / 100),
                 onTitleChanged: (c, t) {
                   if (t == null) return;
                   setState(() => _title = t);
-                  store.recordVisit(widget.site.id, t, _url);
+                  _record();
                 },
                 onUpdateVisitedHistory: (c, url, _) {
                   if (url == null) return;
                   setState(() => _url = url.toString());
-                  store.recordVisit(widget.site.id, _title, _url);
+                  _record();
                   _refreshNav();
                 },
                 onLoadStop: (c, url) async {
@@ -433,7 +500,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   if (url != null) {
                     _url = url.toString();
                     if (t != null) _title = t;
-                    store.recordVisit(widget.site.id, _title, _url);
+                    _record();
                   }
                   _refreshNav();
                 },
