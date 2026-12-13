@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../reader/reader_settings.dart';
@@ -18,9 +18,9 @@ class NightFilterOverlay extends StatelessWidget {
         return IgnorePointer(
           child: Stack(children: [
             if (s.warmFilter)
-              Container(color: const Color(0xFFFF9800).withOpacity(0.12)),
+              Container(color: const Color(0xFFFF9800).withValues(alpha: 0.12)),
             if (s.nightFilter > 0)
-              Container(color: Colors.black.withOpacity(s.nightFilter)),
+              Container(color: Colors.black.withValues(alpha: s.nightFilter)),
           ]),
         );
       },

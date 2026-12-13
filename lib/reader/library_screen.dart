@@ -2,13 +2,38 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'library_store.dart';
 import 'local_book.dart';
 import 'reader_screen.dart';
 import 'reader_settings.dart';
+
+/// 폴더 선택 결과(Uri)를 파일 경로로 바꿉니다.
+/// - PC·iOS: file:// 주소 → 그대로 경로
+/// - 안드로이드: 저장소 선택기가 주는 content:// 트리 주소
+///   (com.android.externalstorage.documents) → /storage/... 경로.
+///   예전 getDirectoryPath()가 하던 변환과 같아서 동작이 바뀌지 않아요.
+/// 경로로 바꿀 수 없는 위치(클라우드 드라이브 등)는 null.
+String? directoryUriToPath(Uri uri) {
+  if (uri.scheme == 'file') return uri.toFilePath();
+  if (uri.scheme != 'content' ||
+      uri.host != 'com.android.externalstorage.documents') {
+    return null;
+  }
+  final segs = uri.pathSegments;
+  final i = segs.indexOf('tree');
+  if (i < 0 || i + 1 >= segs.length) return null;
+  final docId = segs[i + 1]; // pathSegments는 이미 %-디코딩돼 있어요. 예: primary:Download/만화
+  final colon = docId.indexOf(':');
+  if (colon < 0) return null;
+  final volume = docId.substring(0, colon);
+  final rel = docId.substring(colon + 1);
+  final root =
+      volume == 'primary' ? '/storage/emulated/0' : '/storage/$volume';
+  return rel.isEmpty ? root : '$root/$rel';
+}
 
 /// '내 파일' 탭 = 서재.
 /// 기기에 있는 폴더·ZIP·CBZ를 등록해 표지 목록으로 보고,
@@ -53,8 +78,17 @@ class LibraryPage extends StatefulWidget {
   }
 
   static Future<void> pickFolder(BuildContext context) async {
-    final path = await FilePicker.getDirectoryPath();
-    if (path != null && context.mounted) await openPath(context, path);
+    final uri = await FilePicker.pickDirectory();
+    if (uri == null || !context.mounted) return;
+    final path = directoryUriToPath(uri);
+    if (path == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('이 위치의 폴더는 열 수 없어요. '
+            '기기 저장공간의 폴더를 고르거나 ZIP·CBZ로 열어 주세요.'),
+      ));
+      return;
+    }
+    await openPath(context, path);
   }
 
   @override

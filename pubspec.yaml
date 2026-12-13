@@ -5,6 +5,7 @@ version: 1.1.0+4
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
+  flutter: '>=3.47.0'
 
 dependencies:
   flutter:
@@ -12,6 +13,7 @@ dependencies:
   flutter_inappwebview: ^6.1.5
   shared_preferences: ^2.3.2
   url_launcher: ^6.3.0
+  material_ui: ^1.13.0   # Flutter 공식 Material 위젯 (BSD-3)
   # --- 읽기 보조 기능 (모두 BSD/MIT 계열) ---
   archive: ^4.0.0        # ZIP/CBZ 열기 (MIT)
   file_picker: ^13.6.1   # 폴더·파일 고르기 (MIT)

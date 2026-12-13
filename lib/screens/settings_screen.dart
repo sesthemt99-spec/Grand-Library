@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../reader/library_store.dart';
 
@@ -176,7 +176,9 @@ Future<void> _exportBackup(BuildContext context) async {
       fileName: name,
       bytes: Uint8List.fromList(utf8.encode(json)),
       mimeType: 'application/json',
-      allowedExtensions: ['json'],
+      darwinOptions: const DarwinOptions(saveExtensions: ['json']),
+      windowsOptions: const WindowsOptions(saveExtensions: ['json']),
+      linuxOptions: const LinuxOptions(saveExtensions: ['json']),
     );
     if (uri != null) {
       messenger.showSnackBar(const SnackBar(content: Text('백업을 저장했어요.')));
