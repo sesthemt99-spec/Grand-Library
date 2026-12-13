@@ -1,0 +1,114 @@
+/// 웹 뷰어의 '사이트 안 뒤로/앞으로'와 '목록으로 돌아가기'를 위한 순수 함수.
+///
+/// 웹뷰 기록(back-forward list)을 통째로 받아 어디로 갈지 정합니다.
+/// - 같은 주소가 겹친 항목, 자동으로 다른 주소로 넘겨 버리는 중간 페이지(리다이렉트),
+///   about:blank 같은 빈 항목은 건너뛰어요. 그런 항목으로 '뒤로' 가면 곧바로 다시
+///   앞으로 튕겨서 뒤로가기가 막힌 것처럼 보였어요.
+/// - '목록으로 돌아가기'는 지금이 회차(뷰어) 화면이면 가장 가까운 이전 작품 목록 화면으로.
+library;
+
+/// 기록 비교용 주소: #조각 제거, 끝 '/' 제거, 호스트 소문자
+String historyKey(String url) {
+  final u = Uri.tryParse(url);
+  if (u == null) return url;
+  final n = u.removeFragment().replace(host: u.host.toLowerCase());
+  var s = n.toString();
+  if (n.path.endsWith('/') && !n.hasQuery && s.endsWith('/')) {
+    s = s.substring(0, s.length - 1);
+  }
+  return s;
+}
+
+bool _isWeb(String url) {
+  final s = Uri.tryParse(url)?.scheme;
+  return s == 'http' || s == 'https';
+}
+
+/// 뒤로(back=true) 또는 앞으로 갈 기록 위치. 갈 곳이 없으면 null.
+/// [skip]: 자동 리다이렉트로 확인된 중간 페이지 (historyKey 기준)
+int? smartHistoryTarget(
+  List<String> urls,
+  int current, {
+  required bool back,
+  Set<String> skip = const {},
+}) {
+  if (current < 0 || current >= urls.length) return null;
+  final here = historyKey(urls[current]);
+  final step = back ? -1 : 1;
+  for (var i = current + step; i >= 0 && i < urls.length; i += step) {
+    final u = urls[i];
+    if (!_isWeb(u)) continue;
+    final k = historyKey(u);
+    if (k == here || skip.contains(k)) continue;
+    return i;
+  }
+  return null;
+}
+
+final _episodeSegment = RegExp(
+    r'^(viewer|view|read|reader|episode|chapter|ep)$', caseSensitive: false);
+
+/// 회차(작품 내용을 보는) 화면인지. 아니면 목록 · 탐색 화면으로 봅니다.
+/// 서비스별 주소 규칙 + 일반 규칙.
+bool isEpisodeUrl(String url) {
+  final u = Uri.tryParse(url);
+  if (u == null || u.host.isEmpty) return false;
+  final host = u.host.toLowerCase();
+  final segs = u.pathSegments.where((s) => s.isNotEmpty).toList();
+  final q = u.queryParameters;
+
+  // 네이버웹툰: /webtoon/detail?titleId=..&no=.. (목록은 /webtoon/list)
+  if (host.endsWith('comic.naver.com')) {
+    return segs.isNotEmpty && segs.last == 'detail' && q.containsKey('no');
+  }
+  // 레진: /ko/comic/{작품}/{회차} (목록은 /ko/comic/{작품})
+  if (host.endsWith('lezhin.com')) {
+    final i = segs.indexOf('comic');
+    return i >= 0 && segs.length >= i + 3;
+  }
+  // 리디: view.ridibooks.com 등 뷰어 전용 호스트
+  if (host.startsWith('view.') || host.startsWith('viewer.')) return true;
+
+  // 일반: 경로에 viewer/read/episode/chapter 등이 있거나, 회차 번호 매개변수
+  if (segs.any(_episodeSegment.hasMatch)) return true;
+  const epParams = {'episodeId', 'episode_id', 'chapterId', 'chapter_id', 'no'};
+  return q.keys.any(epParams.contains) &&
+      !segs.any((s) => s == 'list' || s == 'episodes');
+}
+
+/// '목록으로 돌아가기'로 갈 기록 위치. null이면 뷰어를 닫아요.
+/// - 지금이 회차 화면이면: 그 앞쪽 기록 중 가장 가까운 목록 화면.
+///   [accept]로 후보를 거릅니다 (같은 사이트이고 로그인·결제 같은 일회용 페이지가
+///   아닌 것: 보통 url_utils의 isResumableUrl)
+/// - 지금이 이미 목록 · 탐색 화면이거나, 앞쪽에 목록 화면이 없으면: null
+int? listReturnTarget(
+  List<String> urls,
+  int current, {
+  required bool Function(String url) accept,
+  Set<String> skip = const {},
+}) {
+  if (current < 0 || current >= urls.length) return null;
+  if (!isEpisodeUrl(urls[current])) return null;
+  final here = historyKey(urls[current]);
+  for (var i = current - 1; i >= 0; i--) {
+    final u = urls[i];
+    if (!_isWeb(u) || !accept(u)) continue;
+    final k = historyKey(u);
+    if (k == here || skip.contains(k)) continue;
+    if (!isEpisodeUrl(u)) return i;
+  }
+  return null;
+}
+
+/// 자동 리다이렉트로 보이는 이동인지: 사용자가 누르지 않았고(제스처 없음),
+/// 앞 페이지를 다 불러온 지 [quickMs] 안에 다른 주소로 넘어가면 앞 페이지를
+/// '거쳐 가는 페이지'로 봐요.
+/// (서버 3xx 리다이렉트는 기록에 남지 않아서 따로 볼 필요가 없어요.)
+bool looksLikeAutoRedirect({
+  required bool? hasGesture,
+  required int msSinceLoadStop,
+  int quickMs = 1200,
+}) {
+  if (hasGesture == true) return false;
+  return msSinceLoadStop >= 0 && msSinceLoadStop < quickMs;
+}

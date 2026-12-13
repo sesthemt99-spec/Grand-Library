@@ -10,6 +10,7 @@ import '../assist/assist_overlay.dart';
 import '../models.dart';
 import '../reader/reader_settings.dart';
 import '../store.dart';
+import '../web/history_nav.dart';
 import '../web/url_utils.dart';
 import '../web/web_page_turn.dart';
 
@@ -205,7 +206,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   /// 이어보기·기록 저장 (로그인 콜백, 다른 도메인 주소는 저장하지 않음)
   void _record() {
-    if (isResumableUrl(widget.site.url, _url)) {
+    if (isResumableUrl(widget.site.url, _url) &&
+        !_bouncers.contains(historyKey(_url))) {
       store.recordVisit(widget.site.id, _title, _url);
     }
   }
@@ -261,15 +263,105 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
   }
 
+  // ---------- 사이트 안 기록 이동 ----------
+  /// 자동으로 다른 주소로 넘겨 버린 중간 페이지들 (뒤로 갈 때 건너뜀)
+  final Set<String> _bouncers = {};
+  DateTime? _loadStoppedAt;
+
+  /// '목록으로 돌아가기'가 작품 목록으로 갈 수 있는지 (아이콘 · 안내에 표시)
+  bool _canReturnToList = false;
+
+  /// 웹뷰 기록 전체와 현재 위치
+  Future<({List<String> urls, int current})?> _history() async {
+    final c = _c;
+    if (c == null) return null;
+    try {
+      final h = await c.getCopyBackForwardList();
+      final list = h?.list;
+      final cur = h?.currentIndex;
+      if (list == null || cur == null || list.isEmpty) return null;
+      return (
+        urls: [for (final it in list) (it.url ?? it.originalUrl)?.toString() ?? ''],
+        current: cur.clamp(0, list.length - 1),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<int?> _target({required bool back}) async {
+    final h = await _history();
+    if (h == null) return null;
+    final t = smartHistoryTarget(h.urls, h.current, back: back, skip: _bouncers);
+    return t == null ? null : t - h.current;
+  }
+
+  /// ‹ 사이트 안 이전 페이지 (겹친 주소 · 거쳐 가는 페이지는 건너뜀)
+  Future<void> _webBack() async {
+    final c = _c;
+    if (c == null) return;
+    final steps = await _target(back: true);
+    if (steps != null) {
+      await c.goBackOrForward(steps: steps);
+    } else if (await c.canGoBack()) {
+      await c.goBack(); // 기록 목록을 못 읽은 경우의 대비
+    }
+  }
+
+  /// › 사이트 안 다음 페이지
+  Future<void> _webForward() async {
+    final c = _c;
+    if (c == null) return;
+    final steps = await _target(back: false);
+    if (steps != null) {
+      await c.goBackOrForward(steps: steps);
+    } else if (await c.canGoForward()) {
+      await c.goForward();
+    }
+  }
+
+  /// 목록으로 돌아가기: 회차 화면이면 직전 작품 목록으로, 아니면 뷰어 닫기
+  Future<void> _backToList() async {
+    final c = _c;
+    final h = await _history();
+    if (c != null && h != null) {
+      final t = listReturnTarget(
+        h.urls,
+        h.current,
+        accept: (u) => isResumableUrl(widget.site.url, u),
+        skip: _bouncers,
+      );
+      if (t != null) {
+        await c.goBackOrForward(steps: t - h.current);
+        return;
+      }
+    }
+    _close();
+  }
+
   Future<void> _refreshNav() async {
     final c = _c;
     if (c == null) return;
-    final b = await c.canGoBack();
-    final f = await c.canGoForward();
+    final h = await _history();
+    bool b, f, list = false;
+    if (h != null) {
+      list = listReturnTarget(h.urls, h.current,
+              accept: (u) => isResumableUrl(widget.site.url, u),
+              skip: _bouncers) !=
+          null;
+      b = smartHistoryTarget(h.urls, h.current, back: true, skip: _bouncers) !=
+          null;
+      f = smartHistoryTarget(h.urls, h.current, back: false, skip: _bouncers) !=
+          null;
+    } else {
+      b = await c.canGoBack();
+      f = await c.canGoForward();
+    }
     if (mounted) {
       setState(() {
         _canBack = b;
         _canFwd = f;
+        _canReturnToList = list;
       });
     }
   }
@@ -286,13 +378,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final action = webBackAction(
       closeOnBack: _closeOnBack,
       immersive: _immersive,
-      canGoBack: c != null && await c.canGoBack(),
+      canGoBack: c != null && await _target(back: true) != null,
     );
     switch (action) {
       case WebBackAction.exitImmersive:
         _setImmersive(false);
       case WebBackAction.webBack:
-        await c?.goBack();
+        await _webBack();
       case WebBackAction.close:
         _close();
     }
@@ -318,6 +410,19 @@ class _ViewerScreenState extends State<ViewerScreen> {
       InAppWebViewController c, NavigationAction action) async {
     final uri = action.request.url;
     if (uri == null) return NavigationActionPolicy.ALLOW;
+    // 지금 페이지가 열리자마자 사용자 조작 없이 다른 주소로 넘어가면
+    // 지금 페이지는 '거쳐 가는 페이지' → 뒤로 갈 때 건너뛰고 이어보기에도 안 남김
+    if (action.isForMainFrame && _webSchemes.contains(uri.scheme)) {
+      final since = _loadStoppedAt == null
+          ? -1
+          : DateTime.now().difference(_loadStoppedAt!).inMilliseconds;
+      if (_url.isNotEmpty &&
+          historyKey(_url) != historyKey(uri.toString()) &&
+          looksLikeAutoRedirect(
+              hasGesture: action.hasGesture, msSinceLoadStop: since)) {
+        _bouncers.add(historyKey(_url));
+      }
+    }
     // 애플 기기만 http → https (안드로이드는 http 허용으로 빌드돼 그대로 엶)
     if (uri.scheme == 'http' && action.isForMainFrame && _mustUpgradeHttp) {
       await c.loadUrl(urlRequest: URLRequest(url: _toHttps(uri)));
@@ -438,7 +543,15 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
     if (err.type == WebResourceErrorType.UNSUPPORTED_SCHEME ||
         !_webSchemes.contains(req.url.scheme)) {
-      c.goBack();
+      // 앱 링크가 오류 페이지로 기록에 들어간 경우에만 그 한 칸을 되돌려요.
+      // (예전엔 무조건 goBack 해서 보던 페이지보다 한 칸 더 뒤로 가기도 했어요)
+      () async {
+        final cur = await c.getUrl();
+        if (cur != null && !_webSchemes.contains(cur.scheme) &&
+            await c.canGoBack()) {
+          await c.goBack();
+        }
+      }();
       _handleAppLink(c, s);
       return;
     }
@@ -485,9 +598,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return AppBar(
       // 앱의 '뒤로' = 목록으로 돌아가기 (사이트 안 이동은 오른쪽 ‹ › 버튼)
       leading: IconButton(
-        tooltip: '목록으로 돌아가기',
-        icon: const BackButtonIcon(),
-        onPressed: _close,
+        tooltip: _canReturnToList
+            ? '작품 목록으로 돌아가기'
+            : '목록으로 돌아가기 (서비스 화면 나가기)',
+        icon: _canReturnToList
+            ? const Icon(Icons.format_list_bulleted)
+            : const BackButtonIcon(),
+        onPressed: _backToList,
       ),
       titleSpacing: 0,
       title: Column(
@@ -510,12 +627,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
         IconButton(
           tooltip: '사이트 안 이전 페이지',
           icon: const Icon(Icons.chevron_left),
-          onPressed: _canBack ? () => _c?.goBack() : null,
+          onPressed: _canBack ? _webBack : null,
         ),
         IconButton(
           tooltip: '사이트 안 다음 페이지',
           icon: const Icon(Icons.chevron_right),
-          onPressed: _canFwd ? () => _c?.goForward() : null,
+          onPressed: _canFwd ? _webForward : null,
         ),
         IconButton(
           tooltip: '새로고침',
@@ -585,9 +702,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
               _setImmersive(!_immersive),
           const SingleActivator(LogicalKeyboardKey.f5): () => _c?.reload(),
           const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true):
-              () => _c?.goBack(),
+              _webBack,
           const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true):
-              () => _c?.goForward(),
+              _webForward,
         },
         child: Focus(
           autofocus: true,
@@ -645,6 +762,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   _refreshNav();
                 },
                 onLoadStop: (c, url) async {
+                  _loadStoppedAt = DateTime.now();
                   final t = await c.getTitle();
                   if (url != null) {
                     _url = url.toString();
