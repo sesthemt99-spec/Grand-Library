@@ -152,9 +152,13 @@ bool shouldBlockDialog({
   required BlockPolicy policy,
   required DialogMode mode,
   required int recentCount,
+  bool blockAllApplies = false,
 }) {
-  if (!policy.active || mode == DialogMode.off) return false;
-  if (mode == DialogMode.all) return true;
+  if (mode == DialogMode.off) return false;
+  // '모두 막기'는 우회 강도(끄기 포함)와 상관없이, 이 페이지에 광고 차단 기능이
+  // 켜져 있으면(전역 또는 사이트 켬, 일시 우회 아님) 다 막아요.
+  if (mode == DialogMode.all) return blockAllApplies || policy.active;
+  if (!policy.active) return false;
   if (kind == JsDialogKind.beforeUnload) return true;
   if (isMainFrame == false) return true;
   if (frameUrl.isNotEmpty && pageUrl.isNotEmpty) {
@@ -315,8 +319,9 @@ String dialogGuardJs({required bool block}) => '''
 ''';
 
 /// 이 페이지에서 알림창을 페이지 안에서부터 막을지 ('모두 막기' 모드일 때)
-bool pageBlocksAllDialogs(BlockPolicy policy, DialogMode mode) =>
-    policy.active && mode == DialogMode.all;
+bool pageBlocksAllDialogs(BlockPolicy policy, DialogMode mode,
+        {bool blockAllApplies = false}) =>
+    mode == DialogMode.all && (policy.active || blockAllApplies);
 
 /// 이 도메인(사이트)에 대한 사용자 설정
 class DomainBlockSettings {
@@ -416,6 +421,11 @@ class AdBlockConfig {
 
   DomainBlockSettings settingsFor(String url) =>
       domains[domainKey(url)] ?? const DomainBlockSettings();
+
+  /// 이 페이지에 광고 차단 기능 자체가 켜져 있는지 (우회 강도와 별개).
+  /// 알림창 '모두 막기'가 이것을 기준으로 해요.
+  bool featureOnFor(String url, {bool bypassOnce = false}) =>
+      !bypassOnce && (settingsFor(url).enabled ?? enabled);
 
   /// 페이지 주소에 맞는 규칙. [bypassOnce]면 이 페이지만 끔.
   BlockPolicy policyFor(String pageUrl, {bool bypassOnce = false}) {

@@ -176,3 +176,55 @@ String? workKeyOf(String url, {SiteRules? rules}) {
   if (key == null || key.isEmpty) return null;
   return '$base:$key';
 }
+
+/// 깨진(404 · 차단 · 광고) 주소에 닿았을 때 자동으로 정상 페이지로 되돌릴지.
+/// - 뒤로/앞으로 누른 직후(8초 안)에 생긴 일
+/// - 이미 깨졌거나 거쳐 가는 페이지로 알려진 주소
+/// - 전에 잘 열렸던 주소가 다시 열 때 404 (일회용 중간 주소)
+/// - 이 서비스 밖(광고 등) 주소
+/// 그 밖(사용자가 링크를 눌러 처음 간 주소의 404)은 안내만 해요.
+bool shouldAutoRecover({
+  required int msSinceBackIntent,
+  required bool knownBad,
+  required bool loadedOkBefore,
+  required bool crossSite,
+}) =>
+    (msSinceBackIntent >= 0 && msSinceBackIntent < 8000) ||
+    knownBad ||
+    loadedOkBefore ||
+    crossSite;
+
+/// 복구할 곳: 기록에서 깨진 · 거쳐 가는 주소를 건너뛴 가장 가까운 이전 페이지
+/// (없으면 다음 페이지), 그것도 없으면 마지막 정상 페이지, 마지막으로 서비스 첫 화면.
+/// 깨진 주소가 아직 기록에 들어오기 전이라 지금 기록 위치가 정상 페이지면
+/// 그대로 머물러요(steps: 0). 예전엔 이때 한 칸 더 뒤로 가서 404가 났어요.
+({int? steps, String? url}) recoveryDestination({
+  required List<String> urls,
+  required int current,
+  required Set<String> skip,
+  required String lastGood,
+  required String home,
+  String badUrl = '',
+}) {
+  final valid = current >= 0 && current < urls.length;
+  final here = valid ? historyKey(urls[current]) : '';
+  final bad = badUrl.isEmpty ? '' : historyKey(badUrl);
+  if (valid &&
+      bad.isNotEmpty &&
+      here != bad &&
+      !skip.contains(here) &&
+      (Uri.tryParse(urls[current])?.scheme ?? '').startsWith('http')) {
+    return (steps: 0, url: null);
+  }
+  final s = {...skip, if (here.isNotEmpty) here};
+  if (urls.isNotEmpty && valid) {
+    final back = smartHistoryTarget(urls, current, back: true, skip: s);
+    if (back != null) return (steps: back - current, url: null);
+    final fwd = smartHistoryTarget(urls, current, back: false, skip: s);
+    if (fwd != null) return (steps: fwd - current, url: null);
+  }
+  if (lastGood.isNotEmpty && !s.contains(historyKey(lastGood))) {
+    return (steps: null, url: lastGood);
+  }
+  return (steps: null, url: home);
+}
