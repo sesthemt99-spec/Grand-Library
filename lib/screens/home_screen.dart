@@ -4,6 +4,9 @@ import '../models.dart';
 import '../reader/library_screen.dart';
 import '../store.dart';
 import '../web/url_utils.dart';
+import '../web/adblock.dart';
+import '../web/adblock_store.dart';
+import 'adblock_rules_sheet.dart';
 import 'bookmarks_page.dart';
 import 'settings_screen.dart';
 import 'site_rules_sheet.dart';
@@ -343,6 +346,15 @@ class _HomeScreenState extends State<HomeScreen> {
             subtitle: Text(rules == null ? '기본 규칙 사용 중' : '직접 정한 규칙 사용 중'),
             onTap: () => Navigator.pop(ctx, 'rules'),
           ),
+          ListTile(
+            leading: const Icon(Icons.shield_outlined),
+            title: const Text('광고 차단 · 우회 규칙'),
+            subtitle: Text(
+                AdBlockStore.instance.domain(AdBlockConfig.domainKey(site.url)).isDefault
+                    ? '전역 설정 사용 중'
+                    : '이 사이트 규칙 사용 중'),
+            onTap: () => Navigator.pop(ctx, 'adblock'),
+          ),
           if (site.custom)
             ListTile(
               leading: const Icon(Icons.delete_outline),
@@ -354,6 +366,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (!mounted) return;
     if (v == 'rules') await showSiteRulesSheet(context, store, site);
+    if (v == 'adblock' && mounted) {
+      await showAdblockRulesSheet(context, site.url, title: site.name);
+    }
     if (v == 'delete') await _confirmRemoveSite(site);
   }
 

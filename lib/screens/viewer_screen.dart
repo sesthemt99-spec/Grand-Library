@@ -14,6 +14,9 @@ import '../models.dart';
 import '../reader/reader_settings.dart';
 import '../reader/tap_zones.dart';
 import '../store.dart';
+import 'adblock_rules_sheet.dart';
+import '../web/adblock.dart';
+import '../web/adblock_store.dart';
 import '../web/history_nav.dart';
 import '../web/url_utils.dart';
 import '../web/web_page_turn.dart';
@@ -315,6 +318,125 @@ class _ViewerScreenState extends State<ViewerScreen> {
     _url = _startUrl;
     _prepareDesktopUA();
     rs.addListener(_onSettings);
+    AdBlockStore.instance.addListener(_onAdblockChanged);
+  }
+
+  // ---------- 광고 차단 · 우회 ----------
+  /// '일시 우회'를 켠 페이지 (그 페이지에서만 차단 끔)
+  String? _bypassKey;
+  bool get _bypassOnce => _bypassKey != null && _bypassKey == historyKey(_url);
+  int _blockedCount = 0;
+  final _guard = RedirectGuard();
+  String _lastGoodUrl = '';
+  String? _appliedSig;
+  String? _allowOnceKey; // 사용자가 '열기'로 허용한 주소 (한 번)
+
+  static const _adblockGroup = 'toonhub-adblock';
+
+  BlockPolicy _policyFor(String url) => AdBlockStore.instance.policyFor(url,
+      bypassOnce: _bypassKey != null && _bypassKey == historyKey(url));
+
+  List<ContentBlocker> _blockersFor(BlockPolicy p) => [
+        for (final f in contentBlockerFilters(p))
+          ContentBlocker(
+            trigger: ContentBlockerTrigger(urlFilter: f),
+            action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
+          ),
+      ];
+
+  /// 페이지 주소에 맞게 웹뷰의 차단 목록 · 넣을 스크립트를 바꿔요 (바뀐 경우만)
+  Future<void> _applyPolicy(String url) async {
+    final c = _c;
+    if (c == null) return;
+    final p = _policyFor(url);
+    final sig = '${p.level.name}|${p.blocks.join(',')}|${p.selectors.join(',')}';
+    if (sig == _appliedSig) return;
+    _appliedSig = sig;
+    try {
+      final st = await c.getSettings();
+      if (st != null) {
+        st.contentBlockers = _blockersFor(p);
+        await c.setSettings(settings: st);
+      }
+      await c.removeUserScriptsByGroupName(groupName: _adblockGroup);
+      if (p.active) {
+        await c.addUserScript(
+          userScript: UserScript(
+            groupName: _adblockGroup,
+            source: adblockPageJs(p),
+            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+          ),
+        );
+      }
+    } catch (_) {
+      _appliedSig = null; // 다음에 다시 시도
+    }
+  }
+
+  /// 지금 페이지에 숨김 CSS · (강화) 스크립트를 바로 적용
+  void _applyPageAdblock() {
+    _c
+        ?.evaluateJavascript(source: adblockPageJs(_policyFor(_url)))
+        .catchError((_) => null);
+  }
+
+  void _onAdblockChanged() {
+    _appliedSig = null;
+    _applyPolicy(_url);
+    _applyPageAdblock();
+    if (mounted) setState(() {});
+  }
+
+  /// 막은 것을 알리고, 필요하면 '열기'로 한 번 허용
+  void _notifyBlocked(String msg, {VoidCallback? open}) {
+    _blockedCount++;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        duration: const Duration(seconds: 4),
+        content: Text(msg),
+        action: open == null
+            ? null
+            : SnackBarAction(label: '열기', onPressed: open),
+      ));
+  }
+
+  void _openAllowed(InAppWebViewController c, Uri uri) {
+    _allowOnceKey = historyKey(uri.toString());
+    c.loadUrl(urlRequest: URLRequest(url: WebUri(uri.toString())));
+  }
+
+  /// 메인 화면이 막을 주소로 넘어가기 시작했을 때(서버 · 스크립트 리다이렉트 등):
+  /// 멈추고 직전 정상 페이지로 바로 돌아가요. 짧은 시간에 반복되면 그만둬요.
+  Future<void> _onLoadStart(InAppWebViewController c, WebUri? url) async {
+    if (url == null) return;
+    final s = url.toString();
+    // 다른 페이지로 가면 '일시 우회'는 끝
+    if (_bypassKey != null && historyKey(s) != _bypassKey) _bypassKey = null;
+    final key = historyKey(s);
+    if (key == _allowOnceKey) {
+      _allowOnceKey = null;
+    } else if (_lastGoodUrl.isNotEmpty) {
+      final p = _policyFor(_lastGoodUrl);
+      if (blockReason(s, p) != null) {
+        await c.stopLoading();
+        if (_guard.tryReturn(DateTime.now().millisecondsSinceEpoch)) {
+          final back = await _target(back: true);
+          if (back != null && await c.canGoBack()) {
+            await c.goBackOrForward(steps: back);
+          } else {
+            await c.loadUrl(urlRequest: URLRequest(url: WebUri(_lastGoodUrl)));
+          }
+          _notifyBlocked('광고 페이지로 넘어가는 것을 막고 되돌아왔어요.',
+              open: () => _openAllowed(c, url));
+        } else {
+          _notifyBlocked('광고 이동이 계속돼서 되돌리기를 멈췄어요.');
+        }
+        return;
+      }
+    }
+    await _applyPolicy(s);
   }
 
   void _toggleDesktop() {
@@ -334,6 +456,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   @override
   void dispose() {
     rs.removeListener(_onSettings);
+    AdBlockStore.instance.removeListener(_onAdblockChanged);
     _autoScroll?.cancel();
     _turnTimer?.cancel();
     if (_isMobile) {
@@ -504,10 +627,31 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (uri == null) return NavigationActionPolicy.ALLOW;
     // 지금 페이지가 열리자마자 사용자 조작 없이 다른 주소로 넘어가면
     // 지금 페이지는 '거쳐 가는 페이지' → 뒤로 갈 때 건너뛰고 이어보기에도 안 남김
+    final since = _loadStoppedAt == null
+        ? -1
+        : DateTime.now().difference(_loadStoppedAt!).inMilliseconds;
+    // 광고 차단: 광고 주소 이동, 저절로 열리는 앱 링크, (강화) 광고성 리다이렉트
+    if (action.isForMainFrame &&
+        historyKey(uri.toString()) != _allowOnceKey) {
+      final verdict = decideNavigation(
+        url: uri.toString(),
+        currentUrl: _url,
+        hasGesture: action.hasGesture,
+        msSinceLoad: since,
+        policy: _policyFor(_url),
+      );
+      if (verdict == NavVerdict.block) {
+        _notifyBlocked('광고성 이동을 막았어요: ${uri.host}',
+            open: () => _openAllowed(c, uri));
+        return NavigationActionPolicy.CANCEL;
+      }
+      if (verdict == NavVerdict.blockAppLink) {
+        _notifyBlocked('저절로 앱을 여는 링크를 막았어요.',
+            open: () => _handleAppLink(c, uri.toString()));
+        return NavigationActionPolicy.CANCEL;
+      }
+    }
     if (action.isForMainFrame && _webSchemes.contains(uri.scheme)) {
-      final since = _loadStoppedAt == null
-          ? -1
-          : DateTime.now().difference(_loadStoppedAt!).inMilliseconds;
       if (_url.isNotEmpty &&
           historyKey(_url) != historyKey(uri.toString()) &&
           looksLikeAutoRedirect(
@@ -586,6 +730,22 @@ class _ViewerScreenState extends State<ViewerScreen> {
         uri.toString().isEmpty ||
         uri.scheme == 'about' ||
         uri.scheme == 'javascript') {
+      return false;
+    }
+    // 광고 차단: 광고 · 누르지 않은 새 창은 막고, (강화) 다른 사이트 새 창은 묻기
+    final verdict = decidePopup(
+      url: uri.toString(),
+      currentUrl: _url,
+      hasGesture: action.hasGesture,
+      policy: _policyFor(_url),
+    );
+    if (verdict == PopupVerdict.block) {
+      _notifyBlocked('팝업 창을 막았어요: ${uri.host}',
+          open: () => _openAllowed(c, uri));
+      return false;
+    }
+    if (verdict == PopupVerdict.ask) {
+      _notifyBlocked('다른 사이트 새 창: ${uri.host}', open: () => _openAllowed(c, uri));
       return false;
     }
     if (uri.scheme == 'http' && _mustUpgradeHttp) {
@@ -672,6 +832,17 @@ class _ViewerScreenState extends State<ViewerScreen> {
         _toggleDesktop();
       case 'auto':
         _toggleAutoScroll();
+      case 'bypass':
+        _bypassKey = _bypassOnce ? null : historyKey(_url);
+        _appliedSig = null;
+        await _applyPolicy(_url);
+        await _c?.reload();
+        setState(() {});
+        _toast(_bypassOnce
+            ? '이 페이지만 광고 차단을 껐어요. 다른 페이지로 가면 다시 켜져요.'
+            : '광고 차단을 다시 켰어요.');
+      case 'adrules':
+        await showAdblockRulesSheet(context, _url);
       case 'turn':
         _toggleTurn();
       case 'awake':
@@ -751,6 +922,17 @@ class _ViewerScreenState extends State<ViewerScreen> {
               child: const Text('자동 스크롤'),
             ),
             CheckedPopupMenuItem(
+              value: 'bypass',
+              checked: _bypassOnce,
+              enabled: _bypassOnce || _policyFor(_url).active,
+              child: const Text('일시 우회 (이 페이지만 차단 끄기)'),
+            ),
+            PopupMenuItem(
+              value: 'adrules',
+              child: Text('이 사이트 광고 차단 · 우회 규칙'
+                  '${_blockedCount > 0 ? ' (막은 것 $_blockedCount)' : ''}'),
+            ),
+            CheckedPopupMenuItem(
               value: 'turn',
               checked: _turnTimer != null,
               child: Text('자동 넘기기 (${_forward ? '앞장' : '뒷장'} · '
@@ -828,6 +1010,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     key: ValueKey(_desktop),
                     initialUrlRequest: URLRequest(url: WebUri(_startUrl)),
                     initialSettings: InAppWebViewSettings(
+                      // 첫 페이지부터 광고 · 트래커 요청 차단
+                      contentBlockers: _blockersFor(_policyFor(_startUrl)),
                       userAgent: _desktop ? (_desktopUA ?? '') : '',
                       preferredContentMode: _desktop
                           ? UserPreferredContentMode.DESKTOP
@@ -882,9 +1066,19 @@ class _ViewerScreenState extends State<ViewerScreen> {
                       _record();
                       _refreshNav();
                     },
+                    onLoadStart: (c, url) => _onLoadStart(c, url),
                     onLoadStop: (c, url) async {
                       _loadStoppedAt = DateTime.now();
                       _applyPageSettings(force: true); // 새 페이지에 필터 · 터치존
+                      if (url != null &&
+                          blockReason(url.toString(),
+                                  _policyFor(_lastGoodUrl.isEmpty
+                                      ? url.toString()
+                                      : _lastGoodUrl)) ==
+                              null) {
+                        _lastGoodUrl = url.toString();
+                      }
+                      _applyPageAdblock(); // 광고 자리 숨기기 · (강화) 안내 막 치우기
 
                       final t = await c.getTitle();
                       if (url != null) {
