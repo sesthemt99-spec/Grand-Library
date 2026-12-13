@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../assist/assist_overlay.dart';
 import '../models.dart';
+import '../reader/reader_settings.dart';
 import '../store.dart';
 
 /// 각 서비스의 공식 웹사이트를 앱 안에서 여는 뷰어.
@@ -33,6 +37,22 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _immersive = false;
   bool _canBack = false;
   bool _canFwd = false;
+  Timer? _autoScroll; // 읽기 보조: 자동 스크롤
+
+  // 웹 페이지를 JS로 조금씩 내립니다. (사이트 내용은 건드리지 않고 스크롤만)
+  void _toggleAutoScroll() {
+    if (_autoScroll != null) {
+      _autoScroll!.cancel();
+      setState(() => _autoScroll = null);
+      return;
+    }
+    const tick = Duration(milliseconds: 50);
+    _autoScroll = Timer.periodic(tick, (_) {
+      final px = ReaderSettings.instance.autoScrollSpeed * 0.05;
+      _c?.evaluateJavascript(source: 'window.scrollBy(0, $px)');
+    });
+    setState(() {});
+  }
 
   AppStore get store => widget.store;
 
@@ -91,6 +111,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   @override
   void dispose() {
+    _autoScroll?.cancel();
     if (_isMobile) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
@@ -250,6 +271,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
         } catch (_) {}
       case 'desktop':
         _toggleDesktop();
+      case 'auto':
+        _toggleAutoScroll();
+      case 'assist':
+        showQuickAssistSheet(context);
       case 'top':
         _c?.evaluateJavascript(
             source: 'window.scrollTo({top:0,behavior:"smooth"})');
@@ -314,6 +339,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
                 child: const Text('PC 버전으로 보기'),
               ),
             const PopupMenuItem(value: 'full', child: Text('전체화면으로 보기')),
+            CheckedPopupMenuItem(
+              value: 'auto',
+              checked: _autoScroll != null,
+              child: const Text('자동 스크롤'),
+            ),
+            const PopupMenuItem(value: 'assist', child: Text('밝기 · 보기 보조')),
             PopupMenuItem(value: 'top', child: Text('맨 위로')),
             PopupMenuItem(value: 'home', child: Text('서비스 첫 화면')),
             PopupMenuItem(value: 'copy', child: Text('주소 복사')),
@@ -331,7 +362,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _handleBack();
       },
-      child: CallbackShortcuts(
+      child: KeepScreenOn(child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.escape): () =>
               _setImmersive(false),
@@ -400,6 +431,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   _refreshNav();
                 },
               ),
+              const Positioned.fill(child: NightFilterOverlay()),
               if (_progress < 1)
                 Positioned(
                   top: 0,
@@ -425,7 +457,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
             ]),
           ),
         ),
-      ),
+      )),
     );
   }
 }

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../reader/library_screen.dart';
 import '../store.dart';
+import 'settings_screen.dart';
 import 'viewer_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -21,6 +23,7 @@ class _HomeScreenState extends State<HomeScreen> {
     (Icons.grid_view_outlined, Icons.grid_view, '서비스'),
     (Icons.bookmark_border, Icons.bookmark, '책갈피'),
     (Icons.history_outlined, Icons.history, '최근 기록'),
+    (Icons.folder_outlined, Icons.folder, '내 파일'),
   ];
 
   void _open(Site site, String url) {
@@ -52,10 +55,11 @@ class _HomeScreenState extends State<HomeScreen> {
               empty: '책갈피가 없어요.\n보는 중에 ☆ 버튼을 누르면 여기에 저장돼요.',
               onDelete: (e) => store.removeBookmark(e.url),
             ),
-          _ => _entryList(
+          2 => _entryList(
               store.history,
               empty: '아직 본 기록이 없어요.',
             ),
+          _ => const LibraryPage(),
         };
 
         final appBar = AppBar(
@@ -74,6 +78,12 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: Icon(_themeIcon),
               onPressed: store.cycleTheme,
             ),
+            IconButton(
+              tooltip: '설정',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => SettingsScreen(store: store))),
+            ),
           ],
         );
 
@@ -83,7 +93,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: const Icon(Icons.add),
                 label: const Text('서비스 추가'),
               )
-            : null;
+            : _tab == 3
+                ? FloatingActionButton.extended(
+                    onPressed: () => showOpenBookSheet(context),
+                    icon: const Icon(Icons.add),
+                    label: const Text('파일 열기'),
+                  )
+                : null;
 
         if (wide) {
           return Scaffold(
