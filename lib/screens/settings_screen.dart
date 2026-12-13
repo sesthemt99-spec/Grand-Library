@@ -112,7 +112,7 @@ class SettingsScreen extends StatelessWidget {
               onChanged: (v) => s.update((s) => s.maxZoom = v),
             ),
           ),
-          const _Header('자동 넘기기 (이미지 뷰어)'),
+          const _Header('자동 넘기기 (이미지 · 웹 뷰어)'),
           ListTile(
             leading: Icon(s.autoTurnDirection == AutoTurnDirection.forward
                 ? Icons.skip_next

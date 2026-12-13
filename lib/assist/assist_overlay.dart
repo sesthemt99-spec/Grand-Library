@@ -62,7 +62,7 @@ class _KeepScreenOnState extends State<KeepScreenOn> {
 
 /// 빠른 설정 시트: 뷰어 메뉴에서 열어 밝기 필터·자동 스크롤 속도를 바로 조절
 Future<void> showQuickAssistSheet(BuildContext context,
-    {bool showReaderOptions = false}) {
+    {bool showReaderOptions = false, bool showAutoTurn = false}) {
   final s = ReaderSettings.instance;
   return showModalBottomSheet(
     context: context,
@@ -120,8 +120,12 @@ Future<void> showQuickAssistSheet(BuildContext context,
               onSelectionChanged: (v) =>
                   s.update((s) => s.direction = v.first),
             ),
+          ],
+          if (showReaderOptions || showAutoTurn) ...[
             const Divider(),
-            const Text('자동 넘기기'),
+            Text(showReaderOptions
+                ? '자동 넘기기'
+                : '자동 넘기기 (화면 높이만큼 아래/위로)'),
             const SizedBox(height: 6),
             SegmentedButton<AutoTurnDirection>(
               segments: const [
