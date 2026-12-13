@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
+import 'reader/reader_settings.dart';
 import 'screens/home_screen.dart';
+import 'security/app_lock.dart';
 import 'store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final store = AppStore();
   await store.load();
+  await ReaderSettings.instance.load();
   runApp(ToonHubApp(store: store));
 }
 
@@ -53,6 +56,7 @@ class _ToonHubAppState extends State<ToonHubApp> {
         brightness: Brightness.dark,
         useMaterial3: true,
       ),
+      builder: (context, child) => AppLockGate(child: child!),
       home: HomeScreen(store: widget.store),
     );
   }

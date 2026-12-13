@@ -1,0 +1,128 @@
+import 'package:flutter/material.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+import '../reader/reader_settings.dart';
+
+/// 웹 뷰어와 이미지 뷰어 위에 공통으로 덮는 '눈 보호' 필터.
+/// 터치는 통과시키므로 아래 화면 조작에 영향이 없어요.
+class NightFilterOverlay extends StatelessWidget {
+  const NightFilterOverlay({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ReaderSettings.instance;
+    return ListenableBuilder(
+      listenable: s,
+      builder: (_, __) {
+        if (s.nightFilter <= 0 && !s.warmFilter) return const SizedBox();
+        return IgnorePointer(
+          child: Stack(children: [
+            if (s.warmFilter)
+              Container(color: const Color(0xFFFF9800).withOpacity(0.12)),
+            if (s.nightFilter > 0)
+              Container(color: Colors.black.withOpacity(s.nightFilter)),
+          ]),
+        );
+      },
+    );
+  }
+}
+
+/// 화면 꺼짐 방지: 이 위젯이 화면에 있는 동안만 켜 둡니다.
+class KeepScreenOn extends StatefulWidget {
+  final Widget child;
+  const KeepScreenOn({super.key, required this.child});
+
+  @override
+  State<KeepScreenOn> createState() => _KeepScreenOnState();
+}
+
+class _KeepScreenOnState extends State<KeepScreenOn> {
+  final s = ReaderSettings.instance;
+
+  void _apply() => WakelockPlus.toggle(enable: s.keepScreenOn);
+
+  @override
+  void initState() {
+    super.initState();
+    _apply();
+    s.addListener(_apply);
+  }
+
+  @override
+  void dispose() {
+    s.removeListener(_apply);
+    WakelockPlus.disable();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// 빠른 설정 시트: 뷰어 메뉴에서 열어 밝기 필터·자동 스크롤 속도를 바로 조절
+Future<void> showQuickAssistSheet(BuildContext context,
+    {bool showReaderOptions = false}) {
+  final s = ReaderSettings.instance;
+  return showModalBottomSheet(
+    context: context,
+    showDragHandle: true,
+    builder: (_) => ListenableBuilder(
+      listenable: s,
+      builder: (context, __) => ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: [
+          Text('어둡게 ${(s.nightFilter * 100).round()}%'),
+          Slider(
+            value: s.nightFilter,
+            max: 0.6,
+            onChanged: (v) => s.update((s) => s.nightFilter = v),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('블루라이트 줄이기'),
+            value: s.warmFilter,
+            onChanged: (v) => s.update((s) => s.warmFilter = v),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('화면 꺼짐 방지'),
+            value: s.keepScreenOn,
+            onChanged: (v) => s.update((s) => s.keepScreenOn = v),
+          ),
+          Text('자동 스크롤 속도 ${s.autoScrollSpeed.round()} px/초'),
+          Slider(
+            value: s.autoScrollSpeed,
+            min: 10,
+            max: 400,
+            onChanged: (v) => s.update((s) => s.autoScrollSpeed = v),
+          ),
+          if (showReaderOptions) ...[
+            const Divider(),
+            SegmentedButton<ReadMode>(
+              segments: const [
+                ButtonSegment(value: ReadMode.paged, label: Text('페이지')),
+                ButtonSegment(value: ReadMode.vertical, label: Text('세로 스크롤')),
+              ],
+              selected: {s.mode},
+              onSelectionChanged: (v) => s.update((s) => s.mode = v.first),
+            ),
+            const SizedBox(height: 8),
+            SegmentedButton<ReadDirection>(
+              segments: const [
+                ButtonSegment(
+                    value: ReadDirection.ltr, label: Text('왼→오 (웹툰·한국)')),
+                ButtonSegment(
+                    value: ReadDirection.rtl, label: Text('오→왼 (일본 만화)')),
+              ],
+              selected: {s.direction},
+              onSelectionChanged: (v) =>
+                  s.update((s) => s.direction = v.first),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+}
