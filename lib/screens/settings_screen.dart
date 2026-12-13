@@ -677,6 +677,31 @@ class _AdblockSettings extends StatelessWidget {
               ],
             ),
           ),
+          ListTile(
+            enabled: g.enabled,
+            leading: const Icon(Icons.notifications_off_outlined),
+            title: const Text('사이트 알림창(alert · confirm) 차단'),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 6),
+                SegmentedButton<DialogMode>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: DialogMode.off, label: Text('보이기')),
+                    ButtonSegment(value: DialogMode.smart, label: Text('의심만')),
+                    ButtonSegment(value: DialogMode.all, label: Text('모두')),
+                  ],
+                  selected: {g.dialogMode},
+                  onSelectionChanged:
+                      g.enabled ? (v) => store.setDialogMode(v.first) : null,
+                ),
+                const SizedBox(height: 4),
+                const Text('의심만: 광고 칸·다른 사이트에서 띄운 것, 도배, 나가기 붙잡기 '
+                    '(강화는 빈 메시지·광고성 문구도). 사이트의 보통 안내는 그대로'),
+              ],
+            ),
+          ),
           for (final e in domains)
             ListTile(
               leading: Icon(e.value.enabled == false

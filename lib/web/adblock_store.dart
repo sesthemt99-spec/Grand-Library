@@ -37,6 +37,11 @@ class AdBlockStore extends ChangeNotifier {
     _save();
   }
 
+  void setDialogMode(DialogMode m) {
+    config = config.copyWith(dialogMode: m);
+    _save();
+  }
+
   void setLevel(BypassLevel l) {
     config = config.copyWith(level: l);
     _save();

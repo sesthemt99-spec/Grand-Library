@@ -70,6 +70,18 @@ const builtInHideSelectors = <String>[
   '[class~="ad-sticky"]',
   '[class~="sponsor-slot"]',
   '[class~="sponsored-content"]',
+  // 레이어 · 팝업형 광고 (흔한 이름)
+  '[class~="ad-popup"]',
+  '[class~="popup-ad"]',
+  '[class~="ad-layer"]',
+  '[class~="layer-ad"]',
+  '[class~="layer_ad"]',
+  '[class~="ad_layer"]',
+  '[class~="modal-ad"]',
+  '[id^="ad_layer"]',
+  '[id^="adLayer"]',
+  '[id^="popup_ad"]',
+  '[id^="ad_popup"]',
   '[aria-label="advertisement" i]',
   '[aria-label="광고"]',
 ];
@@ -84,6 +96,173 @@ const antiAdblockSelectors = <String>[
   '[id*="adblocker"]',
   '.fc-ab-root',
 ];
+
+/// JS 대화상자(alert · confirm · prompt · 페이지 나가기 확인) 처리 방식
+enum DialogMode {
+  off('모두 보이기'),
+  smart('의심스러운 것만 막기'),
+  all('모두 막기');
+
+  final String label;
+  const DialogMode(this.label);
+
+  static DialogMode? parse(Object? v) =>
+      DialogMode.values.where((m) => m.name == v).firstOrNull;
+}
+
+enum JsDialogKind { alert, confirm, prompt, beforeUnload }
+
+/// 광고 · 낚시 대화상자에 흔한 말
+final _suspiciousDialogText = RegExp(
+  r'(광고|이벤트|당첨|축하|쿠폰|무료|설치|다운로드|앱으로|바로\s*가기|클릭|방문|'
+  r'이동하시겠|새\s*창|성인|카지노|토토|배팅|베팅|대출|'
+  r'congrat|winner|prize|install|download|casino|\bbet\b|bonus|click|visit|'
+  r'ad\s*-?block|https?://|www\.|\.com\b|\.net\b|bit\.ly)',
+  caseSensitive: false,
+);
+
+/// 같은 페이지에서 짧은 시간에 대화상자가 계속 뜨는지 세요
+class DialogGuard {
+  final int windowMs;
+  final List<int> _times = [];
+  DialogGuard({this.windowMs = 10000});
+
+  /// 이번 것을 포함해 최근 [windowMs] 안에 뜬 개수
+  int record(int nowMs) {
+    _times.removeWhere((t) => nowMs - t > windowMs);
+    _times.add(nowMs);
+    return _times.length;
+  }
+
+  void reset() => _times.clear();
+}
+
+/// JS 대화상자를 보일지 막을지.
+/// - 차단이 꺼졌거나(끄기 단계 · 일시 우회) 모드가 '모두 보이기'면 보여요.
+/// - '모두 막기'면 다 막아요.
+/// - '의심만': 페이지 나가기 확인, 다른 사이트(광고 칸 등)에서 띄운 것, 광고 주소,
+///   10초에 3번째부터(도배)는 막아요. 강화 단계는 빈 메시지 · 광고성 문구 · 주소가 든 것도.
+///   그 밖의 사이트 안내(예: '로그인이 필요합니다', '삭제할까요?')는 그대로 보여요.
+bool shouldBlockDialog({
+  required JsDialogKind kind,
+  required String message,
+  required String frameUrl,
+  required String pageUrl,
+  required bool? isMainFrame,
+  required BlockPolicy policy,
+  required DialogMode mode,
+  required int recentCount,
+}) {
+  if (!policy.active || mode == DialogMode.off) return false;
+  if (mode == DialogMode.all) return true;
+  if (kind == JsDialogKind.beforeUnload) return true;
+  if (isMainFrame == false) return true;
+  if (frameUrl.isNotEmpty && pageUrl.isNotEmpty) {
+    final f = Uri.tryParse(frameUrl);
+    if (f != null &&
+        (f.scheme == 'http' || f.scheme == 'https') &&
+        !sameSite(frameUrl, pageUrl)) {
+      return true;
+    }
+    if (blockReason(frameUrl, policy) != null) return true;
+  }
+  if (recentCount >= 3) return true;
+  if (policy.strong) {
+    if (message.trim().isEmpty) return true;
+    if (_suspiciousDialogText.hasMatch(message)) return true;
+  }
+  return false;
+}
+
+/// 화면 가운데를 덮는 팝업 · 모달 레이어 치우기 (강화 단계, 또는 메뉴에서 직접).
+/// 광고 신호(다른 사이트 iframe · 깨진 이미지 · 바깥 링크뿐 · 광고성 문구/이름)가
+/// 있는 레이어와 그 뒤의 어두운 막만 숨겨요. 입력칸 · 폼이 있는 레이어(로그인 등)와
+/// 화면 위·아래 가장자리의 메뉴 막대는 건드리지 않아요.
+/// [aggressive]: 메뉴에서 '지금 팝업 치우기'를 누른 경우. 광고 신호가 없어도 가운데 레이어를 숨겨요.
+/// 결과로 숨긴 개수를 돌려줘요.
+String popupCleanerJs({bool aggressive = false, bool watch = false}) => '''
+(function(aggr, watch){
+  function base(h){ var p = (h || '').toLowerCase().split('.');
+    if (p.length > 2 && p[p.length-1].length === 2 &&
+        /^(co|or|ne|go|ac|com|net|org)\$/.test(p[p.length-2])) return p.slice(-3).join('.');
+    return p.slice(-2).join('.'); }
+  var here = base(location.hostname);
+  var AD = /(광고|이벤트|당첨|축하|쿠폰|무료|설치|다운로드|바로\\s*가기|sponsor|advert|promo|popup|pop-up|casino|bonus|ad\\s*-?block|광고\\s*차단)/i;
+  function hostOf(u){ try { return new URL(u, location.href).hostname; } catch(e){ return ''; } }
+  function signal(el){
+    if (el.querySelector('input:not([type=hidden]),textarea,select,form,[contenteditable=true]')) return -1;
+    var s = 0, i;
+    var fr = el.querySelectorAll('iframe');
+    for (i = 0; i < fr.length; i++) { var h = hostOf(fr[i].src); if (!h || base(h) !== here) { s += 2; break; } }
+    var im = el.querySelectorAll('img');
+    for (i = 0; i < im.length; i++) {
+      var g = im[i];
+      if (g.complete && g.naturalWidth === 0 && (g.currentSrc || g.getAttribute('src'))) { s += 2; break; }
+    }
+    var a = el.querySelectorAll('a[href]'), ext = 0;
+    for (i = 0; i < a.length; i++) { var ah = hostOf(a[i].href); if (ah && base(ah) !== here) ext++; }
+    if (a.length > 0 && ext === a.length) s += 1;
+    var name = (el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '');
+    if (AD.test(name) || AD.test((el.innerText || '').slice(0, 400))) s += 1;
+    return s;
+  }
+  function hide(el){ el.style.setProperty('display', 'none', 'important');
+    el.setAttribute('data-toonhub-hidden', 'popup'); }
+  function sweep(){
+    if (!document.body) return 0;
+    var W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2, n = 0, backs = [];
+    var els = document.querySelectorAll('body > *, body > * > *, body > * > * > *');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el.hasAttribute('data-toonhub-hidden')) continue;
+      var cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      var z = parseInt(cs.zIndex, 10); if (isNaN(z)) z = 0;
+      if (cs.position !== 'fixed' && !(cs.position === 'absolute' && z >= 100)) continue;
+      var r = el.getBoundingClientRect();
+      if (r.width < 100 || r.height < 60) continue;
+      // 위 · 아래 가장자리에 붙은 얇은 막대(사이트 메뉴)는 건드리지 않음
+      if (r.height < H * 0.25 && (r.top <= 1 || r.bottom >= H - 1)) continue;
+      if (!(r.left < cx && r.right > cx && r.top < cy && r.bottom > cy)) continue;
+      var full = r.width >= W * 0.9 && r.height >= H * 0.9;
+      var sg = signal(el);
+      if (sg < 0) continue;
+      // 화면 전체를 덮는 막: 안에 광고 신호가 있으면 숨기고, 아니면 뒤 막 후보로
+      if (full && sg < 2) { backs.push(el); continue; }
+      if (sg >= 2 || aggr) { hide(el); n++; }
+    }
+    // 팝업을 숨겼으면, 내용이 거의 없는 어두운 전체 막도 같이 숨김
+    if (n > 0 || aggr) {
+      for (var j = 0; j < backs.length; j++) {
+        var b = backs[j];
+        if ((b.innerText || '').trim().length < 30 || aggr) { hide(b); n++; }
+      }
+    }
+    if (n > 0) {
+      [document.documentElement, document.body].forEach(function(e){
+        if (!e) return; var c = getComputedStyle(e);
+        if (c.overflow === 'hidden' || c.overflowY === 'hidden')
+          e.style.setProperty('overflow', 'auto', 'important');
+      });
+    }
+    return n;
+  }
+  var total = sweep();
+  if (watch && !window.__toonhubPopupWatch && window.MutationObserver) {
+    window.__toonhubPopupWatch = 1;
+    var t = null, last = 0;
+    new MutationObserver(function(){
+      if (t) return;
+      var wait = Math.max(0, 600 - (Date.now() - last));
+      t = setTimeout(function(){ t = null; last = Date.now(); sweep(); }, wait);
+    }).observe(document.documentElement, { childList: true, subtree: true,
+      attributes: true, attributeFilter: ['style', 'class'] });
+    // 이미지가 늦게 깨지는 경우를 위해 한 번 더
+    setTimeout(sweep, 2500);
+  }
+  return total;
+})($aggressive, $watch)
+''';
 
 /// 이 도메인(사이트)에 대한 사용자 설정
 class DomainBlockSettings {
@@ -165,11 +344,13 @@ class BlockPolicy {
 class AdBlockConfig {
   final bool enabled;
   final BypassLevel level;
+  final DialogMode dialogMode;
   final Map<String, DomainBlockSettings> domains; // 기준 도메인 → 설정
 
   const AdBlockConfig({
     this.enabled = true,
     this.level = BypassLevel.basic,
+    this.dialogMode = DialogMode.smart,
     this.domains = const {},
   });
 
@@ -218,6 +399,7 @@ class AdBlockConfig {
   Map<String, dynamic> toJson() => {
         'enabled': enabled,
         'level': level.name,
+        'dialogMode': dialogMode.name,
         'domains': {
           for (final e in domains.entries)
             if (!e.value.isDefault) e.key: e.value.toJson()
@@ -227,6 +409,7 @@ class AdBlockConfig {
   factory AdBlockConfig.fromJson(Map<String, dynamic> j) => AdBlockConfig(
         enabled: (j['enabled'] ?? true) as bool,
         level: BypassLevel.parse(j['level']) ?? BypassLevel.basic,
+        dialogMode: DialogMode.parse(j['dialogMode']) ?? DialogMode.smart,
         domains: {
           for (final e in ((j['domains'] ?? const {}) as Map).entries)
             e.key as String: DomainBlockSettings.fromJson(
@@ -237,11 +420,13 @@ class AdBlockConfig {
   AdBlockConfig copyWith({
     bool? enabled,
     BypassLevel? level,
+    DialogMode? dialogMode,
     Map<String, DomainBlockSettings>? domains,
   }) =>
       AdBlockConfig(
         enabled: enabled ?? this.enabled,
         level: level ?? this.level,
+        dialogMode: dialogMode ?? this.dialogMode,
         domains: domains ?? this.domains,
       );
 }
@@ -416,7 +601,9 @@ String adblockPageJs(BlockPolicy p) {
     }
   }
   unlock(); setTimeout(unlock, 1500); setTimeout(unlock, 4000);
-'''
+''' +
+          // 가운데 광고 팝업 레이어 치우기 + 늦게 뜨는 것도 지켜보기
+          '  ${popupCleanerJs(watch: true)};\n'
       : '';
   return '''
 (function(){

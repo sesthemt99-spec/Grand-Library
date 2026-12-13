@@ -331,6 +331,140 @@ class _ViewerScreenState extends State<ViewerScreen> {
   String? _appliedSig;
   String? _allowOnceKey; // 사용자가 '열기'로 허용한 주소 (한 번)
 
+  // ---------- JS 대화상자 (alert · confirm · prompt · 나가기 확인) ----------
+  final _dialogGuard = DialogGuard();
+  String? _dialogAllowKey; // '이 페이지 허용'을 누른 페이지
+
+  /// 막으면 true. 막을 땐 알림에 '이 페이지 허용'을 붙여요.
+  bool _blockDialog(JsDialogKind kind, String message, WebUri? frameUrl,
+      bool? isMainFrame) {
+    if (_dialogAllowKey == historyKey(_url)) return false;
+    final store = AdBlockStore.instance;
+    final block = shouldBlockDialog(
+      kind: kind,
+      message: message,
+      frameUrl: frameUrl?.toString() ?? '',
+      pageUrl: _url,
+      isMainFrame: isMainFrame,
+      policy: _policyFor(_url),
+      mode: store.config.dialogMode,
+      recentCount: _dialogGuard.record(DateTime.now().millisecondsSinceEpoch),
+    );
+    if (block) {
+      _blockedCount++;
+      if (mounted) {
+        final shown = message.trim().isEmpty
+            ? '(빈 메시지)'
+            : message.trim().length > 40
+                ? '${message.trim().substring(0, 40)}…'
+                : message.trim();
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+            duration: const Duration(seconds: 5),
+            content: Text('대화상자를 막았어요: $shown'),
+            action: SnackBarAction(
+              label: '이 페이지 허용',
+              onPressed: () => _dialogAllowKey = historyKey(_url),
+            ),
+          ));
+      }
+    }
+    return block;
+  }
+
+  Future<JsAlertResponse?> _onJsAlert(
+      InAppWebViewController c, JsAlertRequest r) async {
+    if (_blockDialog(
+        JsDialogKind.alert, r.message ?? '', r.url, r.isMainFrame)) {
+      return JsAlertResponse(
+          handledByClient: true, action: JsAlertResponseAction.CONFIRM);
+    }
+    return null; // 기본 대화상자 보이기
+  }
+
+  Future<JsConfirmResponse?> _onJsConfirm(
+      InAppWebViewController c, JsConfirmRequest r) async {
+    if (_blockDialog(
+        JsDialogKind.confirm, r.message ?? '', r.url, r.isMainFrame)) {
+      // 광고 confirm은 '취소'로 닫아요 (확인을 눌러 이동하지 않게)
+      return JsConfirmResponse(
+          handledByClient: true, action: JsConfirmResponseAction.CANCEL);
+    }
+    return null;
+  }
+
+  Future<JsPromptResponse?> _onJsPrompt(
+      InAppWebViewController c, JsPromptRequest r) async {
+    if (_blockDialog(
+        JsDialogKind.prompt, r.message ?? '', r.url, r.isMainFrame)) {
+      return JsPromptResponse(
+          handledByClient: true, action: JsPromptResponseAction.CANCEL);
+    }
+    return null;
+  }
+
+  Future<JsBeforeUnloadResponse?> _onJsBeforeUnload(
+      InAppWebViewController c, JsBeforeUnloadRequest r) async {
+    if (_blockDialog(JsDialogKind.beforeUnload, r.message ?? '', r.url, null)) {
+      // '이 페이지를 나가시겠습니까?' 붙잡기는 묻지 않고 나가기 허용
+      return JsBeforeUnloadResponse(
+          handledByClient: true, action: JsBeforeUnloadResponseAction.CONFIRM);
+    }
+    return null;
+  }
+
+  Future<void> _cleanPopupsNow() async {
+    final r = await _c
+        ?.evaluateJavascript(source: popupCleanerJs(aggressive: true))
+        .catchError((_) => null);
+    final n = (r is num) ? r.toInt() : 0;
+    _toast(n > 0 ? '가운데 팝업 $n개를 치웠어요.' : '치울 팝업 레이어를 찾지 못했어요.');
+  }
+
+  Future<void> _pickDialogMode() async {
+    final store = AdBlockStore.instance;
+    final m = await showModalBottomSheet<DialogMode>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('사이트가 띄우는 알림창(alert · confirm · prompt) 처리'),
+          ),
+          for (final m in DialogMode.values)
+            ListTile(
+              title: Text(m.label),
+              subtitle: Text(switch (m) {
+                DialogMode.off => '사이트의 모든 알림창을 그대로 보여요',
+                DialogMode.smart =>
+                  '광고 칸 · 다른 사이트에서 띄운 것, 도배, 페이지 나가기 붙잡기를 막아요. '
+                      '강화 단계는 빈 메시지 · 광고성 문구도',
+                DialogMode.all => '광고 차단이 켜진 페이지의 알림창을 모두 막아요 '
+                    '(확인창은 취소로 닫힘)',
+              }),
+              selected: store.config.dialogMode == m,
+              trailing: store.config.dialogMode == m
+                  ? const Icon(Icons.check)
+                  : null,
+              onTap: () => Navigator.pop(ctx, m),
+            ),
+          if (_dialogAllowKey == historyKey(_url))
+            ListTile(
+              leading: const Icon(Icons.undo),
+              title: const Text('이 페이지 허용 취소'),
+              onTap: () {
+                _dialogAllowKey = null;
+                Navigator.pop(ctx);
+              },
+            ),
+        ]),
+      ),
+    );
+    if (m != null) store.setDialogMode(m);
+  }
+
   static const _adblockGroup = 'toonhub-adblock';
 
   BlockPolicy _policyFor(String url) => AdBlockStore.instance.policyFor(url,
@@ -412,8 +546,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<void> _onLoadStart(InAppWebViewController c, WebUri? url) async {
     if (url == null) return;
     final s = url.toString();
-    // 다른 페이지로 가면 '일시 우회'는 끝
+    // 다른 페이지로 가면 '일시 우회' · 대화상자 '이 페이지 허용'은 끝
     if (_bypassKey != null && historyKey(s) != _bypassKey) _bypassKey = null;
+    if (_dialogAllowKey != null && historyKey(s) != _dialogAllowKey) {
+      _dialogAllowKey = null;
+    }
+    if (historyKey(s) != historyKey(_url)) _dialogGuard.reset();
     final key = historyKey(s);
     if (key == _allowOnceKey) {
       _allowOnceKey = null;
@@ -841,6 +979,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
         _toast(_bypassOnce
             ? '이 페이지만 광고 차단을 껐어요. 다른 페이지로 가면 다시 켜져요.'
             : '광고 차단을 다시 켰어요.');
+      case 'dialogs':
+        await _pickDialogMode();
+      case 'cleanpopups':
+        await _cleanPopupsNow();
       case 'adrules':
         await showAdblockRulesSheet(context, _url);
       case 'turn':
@@ -926,6 +1068,17 @@ class _ViewerScreenState extends State<ViewerScreen> {
               checked: _bypassOnce,
               enabled: _bypassOnce || _policyFor(_url).active,
               child: const Text('일시 우회 (이 페이지만 차단 끄기)'),
+            ),
+            PopupMenuItem(
+              value: 'cleanpopups',
+              enabled: _c != null,
+              child: const Text('지금 화면 가운데 팝업 치우기'),
+            ),
+            PopupMenuItem(
+              value: 'dialogs',
+              child: Text('알림창 차단: '
+                  '${AdBlockStore.instance.config.dialogMode.label}'
+                  '${_dialogAllowKey == historyKey(_url) ? ' (이 페이지 허용 중)' : ''}'),
             ),
             PopupMenuItem(
               value: 'adrules',
@@ -1067,6 +1220,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
                       _refreshNav();
                     },
                     onLoadStart: (c, url) => _onLoadStart(c, url),
+                    onJsAlert: _onJsAlert,
+                    onJsConfirm: _onJsConfirm,
+                    onJsPrompt: _onJsPrompt,
+                    onJsBeforeUnload: _onJsBeforeUnload,
                     onLoadStop: (c, url) async {
                       _loadStoppedAt = DateTime.now();
                       _applyPageSettings(force: true); // 새 페이지에 필터 · 터치존

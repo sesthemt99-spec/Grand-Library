@@ -217,4 +217,85 @@ void main() {
       expect(d.extraBlocks, ['ads.example.net']);
     });
   });
+
+  group('JS 알림창 (alert · confirm · prompt)', () {
+    final basic = const AdBlockConfig().policyFor(page);
+    final strong =
+        const AdBlockConfig(level: BypassLevel.strong).policyFor(page);
+    bool block(String msg,
+            {BlockPolicy? p,
+            DialogMode mode = DialogMode.smart,
+            JsDialogKind kind = JsDialogKind.confirm,
+            String frame = page,
+            bool? main = true,
+            int recent = 1}) =>
+        shouldBlockDialog(
+            kind: kind,
+            message: msg,
+            frameUrl: frame,
+            pageUrl: page,
+            isMainFrame: main,
+            policy: p ?? basic,
+            mode: mode,
+            recentCount: recent);
+
+    test('보통 사이트 안내는 그대로 보임', () {
+      expect(block('로그인이 필요합니다.'), isFalse);
+      expect(block('정말 삭제할까요?', p: strong), isFalse);
+      expect(block('저장되었습니다', kind: JsDialogKind.alert, p: strong), isFalse);
+    });
+    test('의심만: 다른 사이트 · 광고 칸 · 하위 프레임 · 도배 · 나가기 붙잡기', () {
+      expect(block('확인', frame: 'https://ads.other.net/f'), isTrue);
+      expect(block('확인', frame: 'https://ad.doubleclick.net/f'), isTrue);
+      expect(block('확인', main: false), isTrue);
+      expect(block('확인', recent: 3), isTrue);
+      expect(block('', kind: JsDialogKind.beforeUnload), isTrue);
+      expect(block('확인', frame: 'https://m.comic.example.com/x'), isFalse);
+    });
+    test('강화: 빈 메시지 · 광고성 문구 · 주소가 든 것', () {
+      expect(block('', p: strong), isTrue);
+      expect(block('축하합니다! 당첨되셨습니다', p: strong), isTrue);
+      expect(block('앱을 설치하시겠습니까?', p: strong), isTrue);
+      expect(block('Visit https://win.example now', p: strong), isTrue);
+      expect(block('광고 차단을 해제해 주세요', p: strong), isTrue);
+      // 기본 단계에서는 문구만으로 막지 않음
+      expect(block('축하합니다! 당첨되셨습니다'), isFalse);
+    });
+    test('모드: 보이기 / 모두 막기, 차단 꺼짐 · 일시 우회는 항상 보임', () {
+      expect(block('x', frame: 'https://ads.other.net/', mode: DialogMode.off),
+          isFalse);
+      expect(block('로그인이 필요합니다', mode: DialogMode.all), isTrue);
+      expect(block('', p: BlockPolicy.none, mode: DialogMode.all), isFalse);
+      final bypass = const AdBlockConfig().policyFor(page, bypassOnce: true);
+      expect(block('', p: bypass, kind: JsDialogKind.beforeUnload), isFalse);
+    });
+    test('도배 세기 · 설정 저장', () {
+      final g = DialogGuard(windowMs: 10000);
+      expect(g.record(0), 1);
+      expect(g.record(2000), 2);
+      expect(g.record(4000), 3);
+      expect(g.record(30000), 1);
+      final c = AdBlockConfig.fromJson(
+          const AdBlockConfig(dialogMode: DialogMode.all).toJson());
+      expect(c.dialogMode, DialogMode.all);
+      expect(AdBlockConfig.fromJson(const {}).dialogMode, DialogMode.smart);
+    });
+  });
+
+  test('팝업 레이어 치우기 스크립트 (실제 브라우저 시험은 tool/popup_cleaner_check.py)', () {
+    final js = popupCleanerJs(aggressive: true);
+    expect(js, contains(r'/(광고|'));
+    expect(js, contains(r'바로\s*가기')); // 정규식 이스케이프 유지
+    expect(js, contains(r'$/.test('));
+    expect(js, endsWith('})(true, false)\n'));
+    expect(popupCleanerJs(watch: true), contains('MutationObserver'));
+    final strongJs = adblockPageJs(
+        const AdBlockConfig(level: BypassLevel.strong).policyFor(page));
+    expect(strongJs, contains('__toonhubPopupWatch'));
+    expect(adblockPageJs(const AdBlockConfig().policyFor(page)),
+        isNot(contains('__toonhubPopupWatch')));
+    // 레이어형 광고 선택자 (기본 단계부터)
+    expect(const AdBlockConfig().policyFor(page).selectors,
+        containsAll(['[class~="ad-popup"]', '[id^="ad_layer"]']));
+  });
 }
