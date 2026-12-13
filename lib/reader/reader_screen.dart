@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../assist/assist_overlay.dart';
@@ -128,8 +128,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
     } else {
       const z = 2.5;
       _zoom.value = Matrix4.identity()
-        ..translate(-pos.dx * (z - 1), -pos.dy * (z - 1))
-        ..scale(z);
+        ..translateByDouble(-pos.dx * (z - 1), -pos.dy * (z - 1), 0, 1)
+        ..scaleByDouble(z, z, 1, 1);
     }
   }
 
@@ -170,7 +170,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           child: ListView.builder(
             controller: _scroll,
             itemCount: _count,
-            cacheExtent: c.maxHeight * 3,
+            scrollCacheExtent: const ScrollCacheExtent.viewport(3),
             itemBuilder: (_, i) =>
                 _image(widget.book.pages[i], fit: BoxFit.fitWidth),
           ),

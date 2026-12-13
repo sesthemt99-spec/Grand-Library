@@ -66,7 +66,7 @@
 
 ## 빌드 방법
 
-1. [Flutter SDK](https://docs.flutter.dev/get-started/install) 설치 (3.41 이상)
+1. [Flutter SDK](https://docs.flutter.dev/get-started/install) 설치 (3.47 이상)
 2. 이 폴더에서 플랫폼 폴더 생성 (기존 lib/ 파일은 덮어쓰지 않음):
    ```bash
    flutter create --org com.toonhub --platforms=android,ios,windows,macos .
