@@ -12,6 +12,9 @@ import '../reader/spread.dart';
 import '../reader/tap_zones.dart';
 import '../security/app_lock.dart';
 import '../store.dart';
+import '../web/adblock.dart';
+import '../web/adblock_store.dart';
+import 'adblock_rules_sheet.dart';
 
 /// 모든 설정을 한 곳에 모은 화면
 class SettingsScreen extends StatelessWidget {
@@ -241,6 +244,8 @@ class SettingsScreen extends StatelessWidget {
             value: s.autoTurnLoop,
             onChanged: (v) => s.update((s) => s.autoTurnLoop = v),
           ),
+          const _Header('광고 차단 · 우회 (웹 뷰어)'),
+          const _AdblockSettings(),
           const _Header('웹 뷰어'),
           SwitchListTile(
             secondary: const Icon(Icons.arrow_back),
@@ -594,6 +599,141 @@ class _TapZoneEditor extends StatelessWidget {
           ),
         ),
       ]),
+    );
+  }
+}
+
+/// 전역 광고 차단 켜기/끄기 · 우회 강도 · 사이트별 규칙 목록
+class _AdblockSettings extends StatelessWidget {
+  const _AdblockSettings();
+
+  Future<void> _addDomain(BuildContext context) async {
+    final c = TextEditingController();
+    final v = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('사이트 규칙 추가'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(
+              labelText: '도메인 또는 주소', hintText: 'example.com'),
+          onSubmitted: (v) => Navigator.pop(ctx, v),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, c.text),
+              child: const Text('다음')),
+        ],
+      ),
+    );
+    c.dispose();
+    final t = v?.trim() ?? '';
+    if (t.isEmpty || !t.contains('.') || !context.mounted) return;
+    await showAdblockRulesSheet(context, t.contains('://') ? t : 'https://$t/');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AdBlockStore.instance;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final g = store.config;
+        final domains = g.domains.entries.toList()
+          ..sort((a, b) => a.key.compareTo(b.key));
+        return Column(children: [
+          SwitchListTile(
+            secondary: const Icon(Icons.shield_outlined),
+            title: const Text('광고 차단'),
+            subtitle: const Text('광고·트래커 차단, 광고 자리 숨기기, 팝업·광고 이동 막기. '
+                '사이트마다 예외로 둘 수 있어요'),
+            value: g.enabled,
+            onChanged: store.setEnabled,
+          ),
+          ListTile(
+            enabled: g.enabled,
+            leading: const Icon(Icons.tune),
+            title: const Text('우회 강도 (전역)'),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 6),
+                SegmentedButton<BypassLevel>(
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final l in BypassLevel.values)
+                      ButtonSegment(value: l, label: Text(l.label)),
+                  ],
+                  selected: {g.level},
+                  onSelectionChanged:
+                      g.enabled ? (v) => store.setLevel(v.first) : null,
+                ),
+                const SizedBox(height: 4),
+                Text(g.level.description),
+              ],
+            ),
+          ),
+          ListTile(
+            enabled: g.enabled,
+            leading: const Icon(Icons.notifications_off_outlined),
+            title: const Text('사이트 알림창(alert · confirm) 차단'),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 6),
+                SegmentedButton<DialogMode>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: DialogMode.off, label: Text('보이기')),
+                    ButtonSegment(value: DialogMode.smart, label: Text('의심만')),
+                    ButtonSegment(value: DialogMode.all, label: Text('모두')),
+                  ],
+                  selected: {g.dialogMode},
+                  onSelectionChanged:
+                      g.enabled ? (v) => store.setDialogMode(v.first) : null,
+                ),
+                const SizedBox(height: 4),
+                const Text('의심만: 광고 칸·다른 사이트에서 띄운 것, 도배, 나가기 붙잡기 '
+                    '(강화는 빈 메시지·광고성 문구도). 사이트의 보통 안내는 그대로'),
+              ],
+            ),
+          ),
+          for (final e in domains)
+            ListTile(
+              leading: Icon(e.value.enabled == false
+                  ? Icons.remove_moderator_outlined
+                  : Icons.verified_user_outlined),
+              title: Text(e.key),
+              subtitle: Text([
+                if (e.value.enabled == false) '예외(끔)',
+                if (e.value.enabled == true) '켬',
+                if (e.value.level != null) '강도 ${e.value.level!.label}',
+                if (e.value.extraBlocks.isNotEmpty)
+                  '추가 차단 ${e.value.extraBlocks.length}',
+                if (e.value.hideSelectors.isNotEmpty)
+                  '숨김 ${e.value.hideSelectors.length}',
+                if (e.value.allowPaths.isNotEmpty)
+                  '허용 경로 ${e.value.allowPaths.length}',
+              ].join(' · ')),
+              onTap: () => showAdblockRulesSheet(context, 'https://${e.key}/'),
+              trailing: IconButton(
+                tooltip: '이 사이트 규칙 지우기',
+                icon: const Icon(Icons.close),
+                onPressed: () => store.removeDomain(e.key),
+              ),
+            ),
+          ListTile(
+            leading: const Icon(Icons.add),
+            title: const Text('사이트 규칙 추가'),
+            subtitle: const Text('서비스 카드를 길게 눌러도 만들 수 있어요'),
+            onTap: () => _addDomain(context),
+          ),
+        ]);
+      },
     );
   }
 }

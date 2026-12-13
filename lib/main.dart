@@ -4,6 +4,7 @@ import 'reader/library_store.dart';
 import 'reader/reader_settings.dart';
 import 'screens/home_screen.dart';
 import 'security/app_lock.dart';
+import 'web/adblock_store.dart';
 import 'store.dart';
 
 Future<void> main() async {
@@ -12,6 +13,7 @@ Future<void> main() async {
   await store.load();
   await ReaderSettings.instance.load();
   await LibraryStore.instance.load();
+  await AdBlockStore.instance.load();
   runApp(ToonHubApp(store: store));
 }
 
