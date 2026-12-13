@@ -168,16 +168,28 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
   }
 
+  /// 뒤로가기(기기 버튼 · 제스처 · Esc 아님):
+  /// 기본은 페이지 기록을 되감지 않고 바로 뷰어를 닫아 이전 화면(서비스 목록 ·
+  /// 책갈피 · 기록)으로 돌아가요. 설정에서 '웹 페이지 뒤로 먼저'를 켜면 예전처럼
+  /// 사이트 안에서 한 단계씩 뒤로 갑니다. 사이트 안 뒤로는 상단 ← 버튼으로.
   Future<void> _handleBack() async {
-    if (_immersive) {
-      _setImmersive(false);
-      return;
+    if (!ReaderSettings.instance.backClosesViewer) {
+      if (_immersive) {
+        _setImmersive(false);
+        return;
+      }
+      final c = _c;
+      if (c != null && await c.canGoBack()) {
+        await c.goBack();
+        return;
+      }
     }
-    final c = _c;
-    if (c != null && await c.canGoBack()) {
-      await c.goBack();
-      return;
-    }
+    _close();
+  }
+
+  void _close() {
+    _autoScroll?.cancel();
+    if (_immersive) _setImmersive(false);
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -351,7 +363,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       leading: IconButton(
         tooltip: '닫기',
         icon: const Icon(Icons.close),
-        onPressed: () => Navigator.of(context).pop(),
+        onPressed: _close,
       ),
       titleSpacing: 0,
       title: Column(

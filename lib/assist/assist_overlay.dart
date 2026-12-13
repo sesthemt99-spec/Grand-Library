@@ -120,6 +120,39 @@ Future<void> showQuickAssistSheet(BuildContext context,
               onSelectionChanged: (v) =>
                   s.update((s) => s.direction = v.first),
             ),
+            const Divider(),
+            const Text('자동 넘기기'),
+            const SizedBox(height: 6),
+            SegmentedButton<AutoTurnDirection>(
+              segments: const [
+                ButtonSegment(
+                    value: AutoTurnDirection.forward,
+                    icon: Icon(Icons.skip_next),
+                    label: Text('앞장 (다음 쪽)')),
+                ButtonSegment(
+                    value: AutoTurnDirection.backward,
+                    icon: Icon(Icons.skip_previous),
+                    label: Text('뒷장 (이전 쪽)')),
+              ],
+              selected: {s.autoTurnDirection},
+              onSelectionChanged: (v) =>
+                  s.update((s) => s.autoTurnDirection = v.first),
+            ),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final p in autoTurnPresets)
+                ChoiceChip(
+                  label: Text('$p초'),
+                  selected: s.autoTurnSeconds == p,
+                  onSelected: (_) => s.update((s) => s.autoTurnSeconds = p),
+                ),
+            ]),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('끝에 닿으면 반복'),
+              value: s.autoTurnLoop,
+              onChanged: (v) => s.update((s) => s.autoTurnLoop = v),
+            ),
           ],
         ],
       ),

@@ -12,7 +12,9 @@ import 'reader_settings.dart';
 /// - 핀치 줌, 더블탭 줌, 좌/우 탭 영역으로 넘기기
 /// - 페이지 슬라이더, 이어보기, 자동 스크롤, 어둡게/블루라이트 필터, 화면 꺼짐 방지
 /// - 상태 표시: 쪽 · 확대 배율 · 자동 스크롤 · 화면 켜짐 유지를 칩으로 보여 줌
-/// - PC 키보드: ←/→, PageUp/PageDown, Space, Home/End, +/−/0(확대), A(자동 스크롤)
+/// - 자동 넘기기: 앞장(다음 쪽)/뒷장(이전 쪽), 간격(초), 끝에서 멈춤/반복
+/// - PC 키보드: ←/→, PageUp/PageDown, Space, Home/End, +/−/0(확대),
+///   A(자동 스크롤), T(자동 넘기기), R(자동 넘기기 방향 바꾸기)
 class ReaderScreen extends StatefulWidget {
   final LocalBook book;
   const ReaderScreen({super.key, required this.book});
@@ -33,10 +35,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _ui = true;
   Timer? _autoTimer;
 
+  // 자동 넘기기
+  Timer? _turnTimer;
+  int _turnElapsedMs = 0; // 지금 쪽에서 흐른 시간 (타이머 틱으로 셈)
+  static const _turnTickMs = 100;
+  double _turnProgress = 0; // 다음 넘김까지 0 → 1
+
   int get _count => widget.book.pages.length;
   bool get _rtl => s.direction == ReadDirection.rtl;
   bool get _paged => s.mode == ReadMode.paged;
   bool get _auto => _autoTimer != null;
+  bool get _turning => _turnTimer != null;
+  bool get _forward => s.autoTurnDirection == AutoTurnDirection.forward;
   double get _scale => _zoom.value.getMaxScaleOnAxis();
   bool get _zoomed => _scale > 1.01;
 
@@ -58,6 +68,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     s.saveLastPage(widget.book.path, _page);
     s.removeListener(_onSettings);
     _autoTimer?.cancel();
+    _turnTimer?.cancel();
     _pager.dispose();
     _scroll.dispose();
     _zoom.dispose();
@@ -88,6 +99,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
     setState(() => _page = page);
     s.saveLastPage(widget.book.path, page);
+    // 직접 넘겨도 자동 넘기기 카운트다운은 처음부터
+    _turnElapsedMs = 0;
   }
 
   void _next() => _go(_page + 1);
@@ -149,6 +162,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       ));
       return;
     }
+    if (_turning) _stopTurn(); // 자동 넘기기와 동시에 돌지 않게
     const tick = Duration(milliseconds: 16);
     _autoTimer = Timer.periodic(tick, (_) {
       if (!_scroll.hasClients) return;
@@ -166,6 +180,85 @@ class _ReaderScreenState extends State<ReaderScreen> {
   void _stopAuto() {
     _autoTimer?.cancel();
     if (mounted) setState(() => _autoTimer = null);
+  }
+
+  // ---------- 자동 넘기기 (앞장 / 뒷장) ----------
+  void _toggleTurn() => _turning ? _stopTurn() : _startTurn();
+
+  void _startTurn() {
+    if (_count < 2) return;
+    // 끝(처음) 쪽에서 반복 없이 시작하면 곧바로 멈추므로, 반대쪽 끝에서 시작
+    final next = nextAutoTurnPage(
+        current: _page,
+        count: _count,
+        direction: s.autoTurnDirection,
+        loop: s.autoTurnLoop);
+    if (next == null) _go(_forward ? 0 : _count - 1);
+    if (_auto) _stopAuto(); // 자동 스크롤과 동시에 돌지 않게
+    _turnElapsedMs = 0;
+    _turnProgress = 0;
+    _turnTimer = Timer.periodic(
+        const Duration(milliseconds: _turnTickMs), _onTurnTick);
+    setState(() => _ui = false);
+  }
+
+  void _onTurnTick(Timer _) {
+    // 확대해서 보는 동안은 넘기지 않고 기다려요
+    if (_zoomed) return; // 카운트다운도 멈춰 둠
+    final total = s.autoTurnSeconds * 1000;
+    _turnElapsedMs += _turnTickMs;
+    if (_turnElapsedMs < total) {
+      setState(() => _turnProgress = _turnElapsedMs / total);
+      return;
+    }
+    final next = nextAutoTurnPage(
+        current: _page,
+        count: _count,
+        direction: s.autoTurnDirection,
+        loop: s.autoTurnLoop);
+    if (next == null) {
+      _stopTurn();
+      _toast(_forward
+          ? '마지막 쪽이라 자동 넘기기를 멈췄어요.'
+          : '첫 쪽이라 자동 넘기기를 멈췄어요.');
+      return;
+    }
+    _go(next);
+    setState(() => _turnProgress = 0);
+  }
+
+  void _stopTurn() {
+    _turnTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _turnTimer = null;
+        _turnProgress = 0;
+      });
+    }
+  }
+
+  void _flipTurnDirection() {
+    s.update((s) => s.autoTurnDirection =
+        _forward ? AutoTurnDirection.backward : AutoTurnDirection.forward);
+    _turnElapsedMs = 0;
+  }
+
+  /// 간격을 프리셋 한 칸씩 (−/+)
+  void _stepTurnSeconds(int dir) {
+    final cur = s.autoTurnSeconds;
+    final next = dir > 0
+        ? autoTurnPresets.firstWhere((p) => p > cur,
+            orElse: () => autoTurnPresets.last)
+        : autoTurnPresets.lastWhere((p) => p < cur,
+            orElse: () => autoTurnPresets.first);
+    s.update((s) => s.autoTurnSeconds = next);
+  }
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
   }
 
   void _changeSpeed(double delta) => s.update((s) =>
@@ -257,6 +350,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
           const SingleActivator(LogicalKeyboardKey.minus): () => _zoomBy(0.8),
           const SingleActivator(LogicalKeyboardKey.digit0): _resetZoom,
           const SingleActivator(LogicalKeyboardKey.keyA): _toggleAuto,
+          const SingleActivator(LogicalKeyboardKey.keyT): _toggleTurn,
+          const SingleActivator(LogicalKeyboardKey.keyR): _flipTurnDirection,
         },
         child: Focus(
           autofocus: true,
@@ -305,6 +400,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final icons = <Widget>[
       if (_zoomed) Text('${_scale.toStringAsFixed(1)}×', style: _miniText),
       if (_auto) const Icon(Icons.play_arrow, size: 14, color: Colors.white70),
+      if (_turning) _turnRing(16),
       if (s.keepScreenOn)
         const Icon(Icons.light_mode, size: 12, color: Colors.white54),
     ];
@@ -313,7 +409,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       left: 0,
       right: 0,
       child: IgnorePointer(
-        ignoring: !_auto,
+        ignoring: !_auto && !_turning,
         child: SafeArea(
           top: false,
           child: Center(
@@ -327,11 +423,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 if (s.showPageNumber)
                   Text('${_page + 1} / $_count', style: _miniText),
                 for (final w in icons) ...[const SizedBox(width: 8), w],
-                // 자동 스크롤 중에는 화면을 숨겨도 바로 멈출 수 있게
-                if (_auto) ...[
+                // 자동 스크롤·넘기기 중에는 화면을 숨겨도 바로 멈출 수 있게
+                if (_auto || _turning) ...[
                   const SizedBox(width: 4),
                   InkWell(
-                    onTap: _stopAuto,
+                    onTap: () {
+                      _stopAuto();
+                      _stopTurn();
+                    },
                     child: const Icon(Icons.pause_circle,
                         size: 20, color: Colors.white),
                   ),
@@ -366,6 +465,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
         child: SafeArea(
           top: false,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (_turning)
+              LinearProgressIndicator(
+                value: _turnProgress,
+                minHeight: 2,
+                backgroundColor: Colors.white12,
+                color: const Color(0xFF8BD5A8),
+              ),
             _statusChips(),
             Row(children: [
               IconButton(
@@ -485,6 +591,44 @@ class _ReaderScreenState extends State<ReaderScreen> {
           small(Icons.add, '빠르게', () => _changeSpeed(10)),
         ],
         const SizedBox(width: 8),
+        // 자동 넘기기: [▶ 앞장 · 5초] [⇄ 방향] [− 간격 +] [반복]
+        chip(
+          icon: _turning
+              ? Icons.pause
+              : (_forward ? Icons.skip_next : Icons.skip_previous),
+          label: _turning
+              ? '자동 넘김 ${_forward ? '앞장' : '뒷장'} · ${s.autoTurnSeconds}초'
+              : '자동 넘김 꺼짐',
+          active: _turning,
+          tooltip: '자동 넘기기 시작/정지 (T)',
+          onTap: _toggleTurn,
+        ),
+        small(_forward ? Icons.fast_forward : Icons.fast_rewind,
+            _forward ? '지금: 앞장(다음 쪽) → 뒷장으로 바꾸기 (R)'
+                : '지금: 뒷장(이전 쪽) → 앞장으로 바꾸기 (R)',
+            _flipTurnDirection),
+        small(Icons.remove, '간격 짧게', () => _stepTurnSeconds(-1)),
+        PopupMenuButton<int>(
+          tooltip: '넘기기 간격',
+          initialValue: s.autoTurnSeconds,
+          onSelected: (v) => s.update((s) => s.autoTurnSeconds = v),
+          itemBuilder: (_) => [
+            for (final p in autoTurnPresets)
+              PopupMenuItem(value: p, child: Text('$p초마다')),
+          ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Text('${s.autoTurnSeconds}초',
+                style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          ),
+        ),
+        small(Icons.add, '간격 길게', () => _stepTurnSeconds(1)),
+        small(s.autoTurnLoop ? Icons.repeat_on : Icons.repeat,
+            s.autoTurnLoop
+                ? '끝에 닿으면 반복 (누르면: 멈춤)'
+                : '끝에 닿으면 멈춤 (누르면: 반복)',
+            () => s.update((s) => s.autoTurnLoop = !s.autoTurnLoop)),
+        const SizedBox(width: 8),
         // 화면 꺼짐 방지
         chip(
           icon: s.keepScreenOn ? Icons.light_mode : Icons.light_mode_outlined,
@@ -496,4 +640,20 @@ class _ReaderScreenState extends State<ReaderScreen> {
       ]),
     );
   }
+
+  /// 자동 넘기기 카운트다운 고리 (방향 화살표 포함)
+  Widget _turnRing(double size) => SizedBox(
+        width: size,
+        height: size,
+        child: Stack(alignment: Alignment.center, children: [
+          CircularProgressIndicator(
+            value: _turnProgress,
+            strokeWidth: 2,
+            color: const Color(0xFF8BD5A8),
+            backgroundColor: Colors.white24,
+          ),
+          Icon(_forward ? Icons.arrow_forward : Icons.arrow_back,
+              size: size * 0.6, color: Colors.white70),
+        ]),
+      );
 }
