@@ -7,6 +7,9 @@
 /// - '목록으로 돌아가기'는 지금이 회차(뷰어) 화면이면 가장 가까운 이전 작품 목록 화면으로.
 library;
 
+import '../models.dart';
+import 'url_utils.dart';
+
 /// 기록 비교용 주소: #조각 제거, 끝 '/' 제거, 호스트 소문자
 String historyKey(String url) {
   final u = Uri.tryParse(url);
@@ -46,11 +49,15 @@ int? smartHistoryTarget(
 }
 
 final _episodeSegment = RegExp(
-    r'^(viewer|view|read|reader|episode|chapter|ep)$', caseSensitive: false);
+    r'^(viewer|view|read|reader|episode|chapter|ep)$',
+    caseSensitive: false);
 
 /// 회차(작품 내용을 보는) 화면인지. 아니면 목록 · 탐색 화면으로 봅니다.
 /// 서비스별 주소 규칙 + 일반 규칙.
-bool isEpisodeUrl(String url) {
+/// [rules]가 있으면 사이트 규칙이 먼저예요 (커스텀 사이트 등).
+bool isEpisodeUrl(String url, {SiteRules? rules}) {
+  final byRule = rules?.isEpisode(url);
+  if (byRule != null) return byRule;
   final u = Uri.tryParse(url);
   if (u == null || u.host.isEmpty) return false;
   final host = u.host.toLowerCase();
@@ -86,16 +93,17 @@ int? listReturnTarget(
   int current, {
   required bool Function(String url) accept,
   Set<String> skip = const {},
+  SiteRules? rules,
 }) {
   if (current < 0 || current >= urls.length) return null;
-  if (!isEpisodeUrl(urls[current])) return null;
+  if (!isEpisodeUrl(urls[current], rules: rules)) return null;
   final here = historyKey(urls[current]);
   for (var i = current - 1; i >= 0; i--) {
     final u = urls[i];
     if (!_isWeb(u) || !accept(u)) continue;
     final k = historyKey(u);
     if (k == here || skip.contains(k)) continue;
-    if (!isEpisodeUrl(u)) return i;
+    if (!isEpisodeUrl(u, rules: rules)) return i;
   }
   return null;
 }
@@ -111,4 +119,60 @@ bool looksLikeAutoRedirect({
 }) {
   if (hasGesture == true) return false;
   return msSinceLoadStop >= 0 && msSinceLoadStop < quickMs;
+}
+
+/// 작품 키: 같은 작품의 목록 화면과 회차 화면을 같은 키로 묶어요.
+/// 북마크(작품)에 '마지막 본 화'를 이어 붙일 때 씁니다. 모르면 null.
+/// 형식: '기준도메인:키' (예: 'naver.com:183559')
+String? workKeyOf(String url, {SiteRules? rules}) {
+  final u = Uri.tryParse(url);
+  if (u == null || u.host.isEmpty) return null;
+  final base = baseDomain(u.host);
+  String? key = rules?.workKey(url);
+  if (key == null) {
+    final host = u.host.toLowerCase();
+    final segs = u.pathSegments.where((s) => s.isNotEmpty).toList();
+    final q = u.queryParameters;
+    String? after(String seg) {
+      final i = segs.indexOf(seg);
+      return (i >= 0 && i + 1 < segs.length) ? segs[i + 1] : null;
+    }
+
+    if (host.endsWith('comic.naver.com')) {
+      key = q['titleId'];
+    } else if (host.endsWith('lezhin.com')) {
+      key = after('comic');
+    } else if (host.endsWith('webtoon.kakao.com')) {
+      key = after('content') ?? after('viewer'); // 작품 이름 조각(slug)
+    } else if (host.endsWith('page.kakao.com')) {
+      key = after('content');
+    } else {
+      const params = [
+        'titleId',
+        'title_id',
+        'seriesId',
+        'series_id',
+        'comicId',
+        'comic_id',
+        'productNo',
+        'bookId',
+        'book_id',
+        'workId',
+      ];
+      for (final p in params) {
+        if ((q[p] ?? '').isNotEmpty) {
+          key = q[p];
+          break;
+        }
+      }
+      key ??= after('titles') ??
+          after('series') ??
+          after('comic') ??
+          after('webtoon') ??
+          after('work') ??
+          after('works');
+    }
+  }
+  if (key == null || key.isEmpty) return null;
+  return '$base:$key';
 }

@@ -1,14 +1,18 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../assist/assist_overlay.dart';
+import '../assist/display_filter.dart';
 import '../models.dart';
 import '../reader/reader_settings.dart';
+import '../reader/tap_zones.dart';
 import '../store.dart';
 import '../web/history_nav.dart';
 import '../web/url_utils.dart';
@@ -106,7 +110,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   /// 지금 화면에서 한 화면만큼 아래(앞장)/위(뒷장)로
-  Future<void> _turnOnce({bool? forward}) async {
+  /// [manual]: 터치존 · 버튼으로 직접 넘김 (끝에서 반복하지 않음)
+  Future<void> _turnOnce({bool? forward, bool manual = false}) async {
     final c = _c;
     if (c == null) return;
     _turnBusy = true;
@@ -119,14 +124,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
         maxTop: m.max,
         viewport: m.viewport,
         forward: forward ?? _forward,
-        loop: rs.autoTurnLoop,
+        loop: !manual && rs.autoTurnLoop,
       );
       if (target == null) {
         if (forward == null && _turnTimer != null) {
           _stopTurn();
-          _toast(_forward
-              ? '페이지 맨 아래라 자동 넘기기를 멈췄어요.'
-              : '페이지 맨 위라 자동 넘기기를 멈췄어요.');
+          _toast(
+              _forward ? '페이지 맨 아래라 자동 넘기기를 멈췄어요.' : '페이지 맨 위라 자동 넘기기를 멈췄어요.');
         }
         return;
       }
@@ -156,7 +160,83 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   void _onSettings() {
+    _applyPageSettings();
     if (mounted) setState(() {});
+  }
+
+  // ---------- 화면 필터 · 터치존 (웹 페이지 안에 적용) ----------
+  /// 웹뷰는 Flutter 색 필터가 먹지 않아서, 반전·대비는 CSS로 넣고
+  /// 색온도·어둡게는 위에 겹치는 막(NightFilterOverlay)으로 해요.
+  String? _lastFilterJs;
+  bool? _lastZonesOn;
+
+  void _applyPageSettings({bool force = false}) {
+    final c = _c;
+    if (c == null) return;
+    final js = webFilterJs(invert: rs.invert, contrast: rs.contrast);
+    if (force || js != _lastFilterJs) {
+      _lastFilterJs = js;
+      c.evaluateJavascript(source: js).catchError((_) => null);
+    }
+    if (force || rs.webTapZones != _lastZonesOn) {
+      _lastZonesOn = rs.webTapZones;
+      c
+          .evaluateJavascript(
+              source: 'window.__toonhubZonesOn = ${rs.webTapZones};')
+          .catchError((_) => null);
+    }
+  }
+
+  /// 페이지 안 클릭 → 터치존 (링크 · 버튼 · 입력칸 · 글자 선택은 제외)
+  static const _tapZoneJs = r'''
+(function(){
+  if (window.__toonhubTapZones) return; window.__toonhubTapZones = 1;
+  document.addEventListener('click', function(e){
+    if (!window.__toonhubZonesOn) return;
+    var t = e.target;
+    if (t && t.closest && t.closest('a,button,input,textarea,select,label,summary,video,audio,iframe,[role=button],[role=link],[onclick],[contenteditable=""],[contenteditable=true]')) return;
+    var sel = window.getSelection ? String(window.getSelection()) : '';
+    if (sel) return;
+    if (window.flutter_inappwebview) {
+      window.flutter_inappwebview.callHandler('toonhubTap',
+        e.clientX / window.innerWidth, e.clientY / window.innerHeight);
+    }
+  }, true);
+})();
+''';
+
+  void _onPageTap(List<dynamic> args) {
+    if (!rs.webTapZones || args.length < 2) return;
+    final fx = (args[0] as num).toDouble(), fy = (args[1] as num).toDouble();
+    final a = tapActionFor(rs.tapZoneActions, tapZoneAt(fx, fy));
+    switch (a) {
+      case TapAction.none:
+        return;
+      case TapAction.nextPage:
+      case TapAction.screenDown:
+        _turnOnce(forward: true, manual: true);
+      case TapAction.prevPage:
+      case TapAction.screenUp:
+        _turnOnce(forward: false, manual: true);
+      case TapAction.toggleMenu:
+        _setImmersive(!_immersive);
+    }
+  }
+
+  // ---------- 키보드 · 마우스 ----------
+  void _scrollBy(double fraction) => _c
+      ?.evaluateJavascript(
+          source: '(function(){var el = window.__toonhubScroller || '
+              'document.scrollingElement || document.documentElement; '
+              'el.scrollBy({top: ${fraction.toStringAsFixed(3)} * '
+              '(el === document.scrollingElement || el === document.documentElement '
+              '? window.innerHeight : el.clientHeight), behavior: "smooth"});})()')
+      .catchError((_) => null);
+
+  void _onPointerDown(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.mouse) return;
+    if (e.buttons & kBackMouseButton != 0) _webBack();
+    if (e.buttons & kForwardMouseButton != 0) _webForward();
   }
 
   AppStore get store => widget.store;
@@ -167,7 +247,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
           defaultTargetPlatform == TargetPlatform.iOS);
 
   static const _webSchemes = {
-    'http', 'https', 'about', 'data', 'javascript', 'blob', 'file'
+    'http',
+    'https',
+    'about',
+    'data',
+    'javascript',
+    'blob',
+    'file'
   };
 
   // ---------- PC 버전 보기 ----------
@@ -209,14 +295,15 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (isResumableUrl(widget.site.url, _url) &&
         !_bouncers.contains(historyKey(_url))) {
       store.recordVisit(widget.site.id, _title, _url);
+      // 북마크한 작품의 회차면 '마지막 본 화 · 읽은 시각' 갱신
+      store.updateProgress(widget.site.id, _url, _title);
     }
   }
 
   @override
   void initState() {
     super.initState();
-    _desktop = _isMobile &&
-        (store.desktopPref[widget.site.id] ?? _isTablet);
+    _desktop = _isMobile && (store.desktopPref[widget.site.id] ?? _isTablet);
     // 저장된 주소가 깨졌거나(호스트 없음) 다른 도메인이면 서비스 첫 화면으로
     final init = Uri.tryParse(widget.initialUrl);
     final start = (init != null &&
@@ -281,7 +368,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
       final cur = h?.currentIndex;
       if (list == null || cur == null || list.isEmpty) return null;
       return (
-        urls: [for (final it in list) (it.url ?? it.originalUrl)?.toString() ?? ''],
+        urls: [
+          for (final it in list) (it.url ?? it.originalUrl)?.toString() ?? ''
+        ],
         current: cur.clamp(0, list.length - 1),
       );
     } catch (_) {
@@ -292,7 +381,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<int?> _target({required bool back}) async {
     final h = await _history();
     if (h == null) return null;
-    final t = smartHistoryTarget(h.urls, h.current, back: back, skip: _bouncers);
+    final t =
+        smartHistoryTarget(h.urls, h.current, back: back, skip: _bouncers);
     return t == null ? null : t - h.current;
   }
 
@@ -330,6 +420,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
         h.current,
         accept: (u) => isResumableUrl(widget.site.url, u),
         skip: _bouncers,
+        rules: store.rulesFor(widget.site.id),
       );
       if (t != null) {
         await c.goBackOrForward(steps: t - h.current);
@@ -347,7 +438,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (h != null) {
       list = listReturnTarget(h.urls, h.current,
               accept: (u) => isResumableUrl(widget.site.url, u),
-              skip: _bouncers) !=
+              skip: _bouncers,
+              rules: store.rulesFor(widget.site.id)) !=
           null;
       b = smartHistoryTarget(h.urls, h.current, back: true, skip: _bouncers) !=
           null;
@@ -526,18 +618,17 @@ class _ViewerScreenState extends State<ViewerScreen> {
             '주소가 바뀌었거나 없어진 페이지예요.'),
         action: SnackBarAction(
           label: '첫 화면',
-          onPressed: () => c.loadUrl(
-              urlRequest: URLRequest(url: WebUri(widget.site.url))),
+          onPressed: () =>
+              c.loadUrl(urlRequest: URLRequest(url: WebUri(widget.site.url))),
         ),
       ));
   }
 
-  void _onError(InAppWebViewController c, WebResourceRequest req,
-      WebResourceError err) {
+  void _onError(
+      InAppWebViewController c, WebResourceRequest req, WebResourceError err) {
     if (req.isForMainFrame == false) return;
     final s = req.url.toString();
-    if (req.url.scheme == 'http' &&
-        err.description.contains('CLEARTEXT')) {
+    if (req.url.scheme == 'http' && err.description.contains('CLEARTEXT')) {
       c.loadUrl(urlRequest: URLRequest(url: _toHttps(req.url)));
       return;
     }
@@ -547,7 +638,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
       // (예전엔 무조건 goBack 해서 보던 페이지보다 한 칸 더 뒤로 가기도 했어요)
       () async {
         final cur = await c.getUrl();
-        if (cur != null && !_webSchemes.contains(cur.scheme) &&
+        if (cur != null &&
+            !_webSchemes.contains(cur.scheme) &&
             await c.canGoBack()) {
           await c.goBack();
         }
@@ -568,8 +660,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
       case 'copy':
         await Clipboard.setData(ClipboardData(text: _url));
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('주소를 복사했어요.')));
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('주소를 복사했어요.')));
         }
       case 'external':
         try {
@@ -598,9 +690,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return AppBar(
       // 앱의 '뒤로' = 목록으로 돌아가기 (사이트 안 이동은 오른쪽 ‹ › 버튼)
       leading: IconButton(
-        tooltip: _canReturnToList
-            ? '작품 목록으로 돌아가기'
-            : '목록으로 돌아가기 (서비스 화면 나가기)',
+        tooltip: _canReturnToList ? '작품 목록으로 돌아가기' : '목록으로 돌아가기 (서비스 화면 나가기)',
         icon: _canReturnToList
             ? const Icon(Icons.format_list_bulleted)
             : const BackButtonIcon(),
@@ -694,13 +784,28 @@ class _ViewerScreenState extends State<ViewerScreen> {
           _handleBack();
         }
       },
-      child: KeepScreenOn(child: CallbackShortcuts(
+      child: KeepScreenOn(
+          child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.escape): () =>
               _setImmersive(false),
           const SingleActivator(LogicalKeyboardKey.f11): () =>
               _setImmersive(!_immersive),
           const SingleActivator(LogicalKeyboardKey.f5): () => _c?.reload(),
+          // 앱 쪽에 포커스가 있을 때 (페이지 안을 누른 뒤엔 페이지가 직접 처리)
+          const SingleActivator(LogicalKeyboardKey.space): () => _scrollBy(0.9),
+          const SingleActivator(LogicalKeyboardKey.pageDown): () =>
+              _scrollBy(0.9),
+          const SingleActivator(LogicalKeyboardKey.space, shift: true): () =>
+              _scrollBy(-0.9),
+          const SingleActivator(LogicalKeyboardKey.pageUp): () =>
+              _scrollBy(-0.9),
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+              _scrollBy(0.15),
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+              _scrollBy(-0.15),
+          const SingleActivator(LogicalKeyboardKey.browserBack): _webBack,
+          const SingleActivator(LogicalKeyboardKey.browserForward): _webForward,
           const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true):
               _webBack,
           const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true):
@@ -716,62 +821,81 @@ class _ViewerScreenState extends State<ViewerScreen> {
               if (_desktop && _desktopUA == null)
                 const Center(child: CircularProgressIndicator())
               else
-              InAppWebView(
-                key: ValueKey(_desktop),
-                initialUrlRequest: URLRequest(url: WebUri(_startUrl)),
-                initialSettings: InAppWebViewSettings(
-                  userAgent: _desktop ? (_desktopUA ?? '') : '',
-                  preferredContentMode: _desktop
-                      ? UserPreferredContentMode.DESKTOP
-                      : UserPreferredContentMode.RECOMMENDED,
-                  javaScriptEnabled: true,
-                  domStorageEnabled: true,
-                  databaseEnabled: true,
-                  thirdPartyCookiesEnabled: true,
-                  useShouldOverrideUrlLoading: true,
-                  supportZoom: true,
-                  builtInZoomControls: true,
-                  displayZoomControls: false,
-                  useWideViewPort: true,
-                  loadWithOverviewMode: true,
-                  mediaPlaybackRequiresUserGesture: false,
-                  allowsInlineMediaPlayback: true,
-                  // 아이패드 가장자리 밀기 = 사이트 안 뒤로. 바로 닫기일 땐 꺼서
-                  // 제스처가 웹뷰 기록을 되감지 않게 해요.
-                  allowsBackForwardNavigationGestures: !_closeOnBack,
-                  supportMultipleWindows: true,
-                  javaScriptCanOpenWindowsAutomatically: true,
-                  mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
+                Listener(
+                  // 마우스 뒤로/앞으로 버튼 = 사이트 안 이전/다음 페이지
+                  onPointerDown: _onPointerDown,
+                  child: InAppWebView(
+                    key: ValueKey(_desktop),
+                    initialUrlRequest: URLRequest(url: WebUri(_startUrl)),
+                    initialSettings: InAppWebViewSettings(
+                      userAgent: _desktop ? (_desktopUA ?? '') : '',
+                      preferredContentMode: _desktop
+                          ? UserPreferredContentMode.DESKTOP
+                          : UserPreferredContentMode.RECOMMENDED,
+                      javaScriptEnabled: true,
+                      domStorageEnabled: true,
+                      databaseEnabled: true,
+                      thirdPartyCookiesEnabled: true,
+                      useShouldOverrideUrlLoading: true,
+                      supportZoom: true,
+                      builtInZoomControls: true,
+                      displayZoomControls: false,
+                      useWideViewPort: true,
+                      loadWithOverviewMode: true,
+                      mediaPlaybackRequiresUserGesture: false,
+                      allowsInlineMediaPlayback: true,
+                      // 아이패드 가장자리 밀기 = 사이트 안 뒤로. 바로 닫기일 땐 꺼서
+                      // 제스처가 웹뷰 기록을 되감지 않게 해요.
+                      allowsBackForwardNavigationGestures: !_closeOnBack,
+                      supportMultipleWindows: true,
+                      javaScriptCanOpenWindowsAutomatically: true,
+                      mixedContentMode:
+                          MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
+                    ),
+                    initialUserScripts: UnmodifiableListView([
+                      UserScript(
+                        source: _tapZoneJs,
+                        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+                      ),
+                    ]),
+                    onWebViewCreated: (c) {
+                      _c = c;
+                      c.addJavaScriptHandler(
+                        handlerName: 'toonhubTap',
+                        callback: (args) => _onPageTap(args),
+                      );
+                    },
+                    shouldOverrideUrlLoading: _onNavigate,
+                    onCreateWindow: _onCreateWindow,
+                    onReceivedError: _onError,
+                    onReceivedHttpError: _onHttpError,
+                    onProgressChanged: (c, p) =>
+                        setState(() => _progress = p / 100),
+                    onTitleChanged: (c, t) {
+                      if (t == null) return;
+                      setState(() => _title = t);
+                      _record();
+                    },
+                    onUpdateVisitedHistory: (c, url, _) {
+                      if (url == null) return;
+                      setState(() => _url = url.toString());
+                      _record();
+                      _refreshNav();
+                    },
+                    onLoadStop: (c, url) async {
+                      _loadStoppedAt = DateTime.now();
+                      _applyPageSettings(force: true); // 새 페이지에 필터 · 터치존
+
+                      final t = await c.getTitle();
+                      if (url != null) {
+                        _url = url.toString();
+                        if (t != null) _title = t;
+                        _record();
+                      }
+                      _refreshNav();
+                    },
+                  ),
                 ),
-                onWebViewCreated: (c) => _c = c,
-                shouldOverrideUrlLoading: _onNavigate,
-                onCreateWindow: _onCreateWindow,
-                onReceivedError: _onError,
-                onReceivedHttpError: _onHttpError,
-                onProgressChanged: (c, p) =>
-                    setState(() => _progress = p / 100),
-                onTitleChanged: (c, t) {
-                  if (t == null) return;
-                  setState(() => _title = t);
-                  _record();
-                },
-                onUpdateVisitedHistory: (c, url, _) {
-                  if (url == null) return;
-                  setState(() => _url = url.toString());
-                  _record();
-                  _refreshNav();
-                },
-                onLoadStop: (c, url) async {
-                  _loadStoppedAt = DateTime.now();
-                  final t = await c.getTitle();
-                  if (url != null) {
-                    _url = url.toString();
-                    if (t != null) _title = t;
-                    _record();
-                  }
-                  _refreshNav();
-                },
-              ),
               const Positioned.fill(child: NightFilterOverlay()),
               if (_autoScroll != null) _autoScrollPill(),
               if (_turnTimer != null) _autoTurnPill(),
@@ -900,8 +1024,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     '${rs.autoTurnSeconds}초',
                     style: const TextStyle(color: on, fontSize: 13),
                   ),
-                  btn(_forward ? Icons.fast_forward : Icons.fast_rewind,
-                      _forward ? '앞장(아래) → 뒷장(위)으로 바꾸기'
+                  btn(
+                      _forward ? Icons.fast_forward : Icons.fast_rewind,
+                      _forward
+                          ? '앞장(아래) → 뒷장(위)으로 바꾸기'
                           : '뒷장(위) → 앞장(아래)으로 바꾸기',
                       _flipTurnDirection),
                   btn(Icons.remove, '간격 짧게', () => _stepTurnSeconds(-1)),

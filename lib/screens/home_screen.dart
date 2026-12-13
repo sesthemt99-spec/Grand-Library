@@ -4,7 +4,9 @@ import '../models.dart';
 import '../reader/library_screen.dart';
 import '../store.dart';
 import '../web/url_utils.dart';
+import 'bookmarks_page.dart';
 import 'settings_screen.dart';
+import 'site_rules_sheet.dart';
 import 'viewer_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -22,7 +24,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   static const _destinations = [
     (Icons.grid_view_outlined, Icons.grid_view, '서비스'),
-    (Icons.bookmark_border, Icons.bookmark, '책갈피'),
+    (Icons.bookmarks_outlined, Icons.bookmarks, '북마크'),
     (Icons.history_outlined, Icons.history, '최근 기록'),
     (Icons.collections_bookmark_outlined, Icons.collections_bookmark, '서재'),
   ];
@@ -51,10 +53,11 @@ class _HomeScreenState extends State<HomeScreen> {
         final wide = MediaQuery.sizeOf(context).width >= 720;
         final body = switch (_tab) {
           0 => _sitesPage(),
-          1 => _entryList(
-              store.bookmarks,
-              empty: '책갈피가 없어요.\n보는 중에 ☆ 버튼을 누르면 여기에 저장돼요.',
-              onDelete: (e) => store.removeBookmark(e.url),
+          1 => BookmarksPage(
+              store: store,
+              onOpenWeb: (e, url) => _open(_siteFor(e.siteId, e.url), url),
+              siteName: (e) => _siteFor(e.siteId, e.url).name,
+              siteColor: (e) => Color(_siteFor(e.siteId, e.url).color),
             ),
           2 => _entryList(
               store.history,
@@ -64,9 +67,8 @@ class _HomeScreenState extends State<HomeScreen> {
         };
 
         final appBar = AppBar(
-          title: Text(_destinations[_tab].$3 == '서비스'
-              ? '툰허브'
-              : _destinations[_tab].$3),
+          title: Text(
+              _destinations[_tab].$3 == '서비스' ? '툰허브' : _destinations[_tab].$3),
           actions: [
             if (_tab == 2 && store.history.isNotEmpty)
               IconButton(
@@ -173,7 +175,7 @@ class _HomeScreenState extends State<HomeScreen> {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => _open(site, site.url),
-        onLongPress: site.custom ? () => _confirmRemoveSite(site) : null,
+        onLongPress: () => _siteMenu(site),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -273,8 +275,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   String _ago(int ms) {
-    final d = DateTime.now()
-        .difference(DateTime.fromMillisecondsSinceEpoch(ms));
+    final d =
+        DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ms));
     if (d.inMinutes < 1) return '방금';
     if (d.inHours < 1) return '${d.inMinutes}분 전';
     if (d.inDays < 1) return '${d.inHours}시간 전';
@@ -319,12 +321,40 @@ class _HomeScreenState extends State<HomeScreen> {
     final parsed = u == null ? null : Uri.parse(u);
     if (u == null || parsed == null) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('주소를 확인해 주세요.')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('주소를 확인해 주세요.')));
       }
       return;
     }
     store.addSite(name.text.trim().isEmpty ? parsed.host : name.text.trim(), u);
+  }
+
+  /// 서비스 카드 길게 누르기: 주소 규칙 · (직접 추가한 서비스) 삭제
+  Future<void> _siteMenu(Site site) async {
+    final rules = store.rulesFor(site.id);
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.rule),
+            title: const Text('회차 · 목록 주소 규칙'),
+            subtitle: Text(rules == null ? '기본 규칙 사용 중' : '직접 정한 규칙 사용 중'),
+            onTap: () => Navigator.pop(ctx, 'rules'),
+          ),
+          if (site.custom)
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('서비스 삭제'),
+              onTap: () => Navigator.pop(ctx, 'delete'),
+            ),
+        ]),
+      ),
+    );
+    if (!mounted) return;
+    if (v == 'rules') await showSiteRulesSheet(context, store, site);
+    if (v == 'delete') await _confirmRemoveSite(site);
   }
 
   Future<void> _confirmRemoveSite(Site site) async {

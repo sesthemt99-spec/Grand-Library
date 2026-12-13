@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../reader/reader_settings.dart';
+import 'display_filter.dart';
 
 /// 웹 뷰어와 이미지 뷰어 위에 공통으로 덮는 '눈 보호' 필터.
 /// 터치는 통과시키므로 아래 화면 조작에 영향이 없어요.
@@ -17,8 +18,7 @@ class NightFilterOverlay extends StatelessWidget {
         if (s.nightFilter <= 0 && !s.warmFilter) return const SizedBox();
         return IgnorePointer(
           child: Stack(children: [
-            if (s.warmFilter)
-              Container(color: const Color(0xFFFF9800).withValues(alpha: 0.12)),
+            if (s.warmth > 0) Container(color: warmthOverlay(s.warmth)),
             if (s.nightFilter > 0)
               Container(color: Colors.black.withValues(alpha: s.nightFilter)),
           ]),
@@ -79,11 +79,25 @@ Future<void> showQuickAssistSheet(BuildContext context,
             max: 0.6,
             onChanged: (v) => s.update((s) => s.nightFilter = v),
           ),
+          Text(
+              '야간 색온도 (블루라이트 줄이기) ${s.warmth == 0 ? '끔' : '${(s.warmth * 100).round()}%'}'),
+          Slider(
+            value: s.warmth,
+            onChanged: (v) => s.update((s) => s.warmth = v),
+          ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('블루라이트 줄이기'),
-            value: s.warmFilter,
-            onChanged: (v) => s.update((s) => s.warmFilter = v),
+            title: const Text('화면 반전 (흰 바탕 ↔ 검은 바탕)'),
+            value: s.invert,
+            onChanged: (v) => s.update((s) => s.invert = v),
+          ),
+          Text('대비 ${(s.contrast * 100).round()}%'),
+          Slider(
+            value: s.contrast,
+            min: 0.5,
+            max: 1.5,
+            divisions: 20,
+            onChanged: (v) => s.update((s) => s.contrast = v),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -117,15 +131,12 @@ Future<void> showQuickAssistSheet(BuildContext context,
                     value: ReadDirection.rtl, label: Text('오→왼 (일본 만화)')),
               ],
               selected: {s.direction},
-              onSelectionChanged: (v) =>
-                  s.update((s) => s.direction = v.first),
+              onSelectionChanged: (v) => s.update((s) => s.direction = v.first),
             ),
           ],
           if (showReaderOptions || showAutoTurn) ...[
             const Divider(),
-            Text(showReaderOptions
-                ? '자동 넘기기'
-                : '자동 넘기기 (화면 높이만큼 아래/위로)'),
+            Text(showReaderOptions ? '자동 넘기기' : '자동 넘기기 (화면 높이만큼 아래/위로)'),
             const SizedBox(height: 6),
             SegmentedButton<AutoTurnDirection>(
               segments: const [

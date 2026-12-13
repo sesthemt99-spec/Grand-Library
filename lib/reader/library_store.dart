@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models.dart';
 import 'local_book.dart';
 import 'reader_settings.dart';
 
@@ -15,6 +16,7 @@ class BookMeta {
   String title;
   List<String> tags;
   bool favorite;
+  ReadStatus status;
   int pageCount;
   final int addedAt;
   int lastReadAt;
@@ -24,6 +26,7 @@ class BookMeta {
     required this.title,
     List<String>? tags,
     this.favorite = false,
+    this.status = ReadStatus.none,
     this.pageCount = 0,
     int? addedAt,
     this.lastReadAt = 0,
@@ -35,6 +38,7 @@ class BookMeta {
         'title': title,
         'tags': tags,
         'favorite': favorite,
+        if (status != ReadStatus.none) 'status': status.name,
         'pageCount': pageCount,
         'addedAt': addedAt,
         'lastReadAt': lastReadAt,
@@ -45,6 +49,7 @@ class BookMeta {
         title: (j['title'] ?? p.basename(j['path'] as String)) as String,
         tags: [for (final t in (j['tags'] ?? const []) as List) t as String],
         favorite: (j['favorite'] ?? false) as bool,
+        status: ReadStatus.parse(j['status']),
         pageCount: (j['pageCount'] ?? 0) as int,
         addedAt: j['addedAt'] as int?,
         lastReadAt: (j['lastReadAt'] ?? 0) as int,
@@ -127,7 +132,7 @@ class LibraryQuery {
   }
 }
 
-String normalizeTag(String t) => t.trim().toLowerCase().replaceAll(' ', '_');
+String normalizeTag(String t) => normalizeTagName(t);
 
 /// 서재: 책 목록 · 태그 · 즐겨찾기 · 검색 · 백업/복원
 class LibraryStore extends ChangeNotifier {
@@ -166,7 +171,8 @@ class LibraryStore extends ChangeNotifier {
     compact = _p.getBool('library.compact') ?? false;
     // 이전 버전(reader.recentBooks)의 최근 목록을 서재로 옮겨 옵니다.
     for (final path in ReaderSettings.instance.recentBooks) {
-      _books.putIfAbsent(path, () => BookMeta(path: path, title: _titleOf(path)));
+      _books.putIfAbsent(
+          path, () => BookMeta(path: path, title: _titleOf(path)));
     }
   }
 
@@ -223,7 +229,10 @@ class LibraryStore extends ChangeNotifier {
   // ---------- 여러 권에 한 번에 ----------
   /// 여러 책에 태그를 더합니다 (이미 있는 태그는 그대로)
   void addTags(Iterable<String> paths, Iterable<String> tags) {
-    final add = {for (final t in tags) if (t.trim().isNotEmpty) normalizeTag(t)};
+    final add = {
+      for (final t in tags)
+        if (t.trim().isNotEmpty) normalizeTag(t)
+    };
     if (add.isEmpty) return;
     for (final path in paths) {
       final b = _books[path];
@@ -239,6 +248,24 @@ class LibraryStore extends ChangeNotifier {
       _books[path]?.tags.remove(tag);
     }
     _save();
+  }
+
+  void setStatus(Iterable<String> paths, ReadStatus s) {
+    for (final path in paths) {
+      _books[path]?.status = s;
+    }
+    _save();
+  }
+
+  /// 즐겨찾기(서재 북마크)만 해제. 책은 서재에 그대로 남아요.
+  /// 되돌리기용으로 해제한 경로를 돌려줘요.
+  List<String> clearFavorites() {
+    final paths = [
+      for (final b in _books.values)
+        if (b.favorite) b.path
+    ];
+    setFavorite(paths, false);
+    return paths;
   }
 
   void setFavorite(Iterable<String> paths, bool v) {
@@ -284,9 +311,8 @@ class LibraryStore extends ChangeNotifier {
   }
 
   // ---------- 목록 정렬 (기억) ----------
-  LibrarySort get sort =>
-      LibrarySort.values[(_p.getInt('library.sort') ?? 0)
-          .clamp(0, LibrarySort.values.length - 1)];
+  LibrarySort get sort => LibrarySort.values[
+      (_p.getInt('library.sort') ?? 0).clamp(0, LibrarySort.values.length - 1)];
   void setSort(LibrarySort s) {
     _p.setInt('library.sort', s.index);
     notifyListeners();
@@ -295,8 +321,10 @@ class LibraryStore extends ChangeNotifier {
   void setTags(String path, Iterable<String> tags) {
     final b = _books[path];
     if (b == null) return;
-    b.tags = {for (final t in tags) if (t.trim().isNotEmpty) normalizeTag(t)}
-        .toList()
+    b.tags = {
+      for (final t in tags)
+        if (t.trim().isNotEmpty) normalizeTag(t)
+    }.toList()
       ..sort();
     _save();
   }
@@ -329,7 +357,9 @@ class LibraryStore extends ChangeNotifier {
   }
 
   void toggleFavoriteTag(String tag) {
-    favoriteTags.contains(tag) ? favoriteTags.remove(tag) : favoriteTags.add(tag);
+    favoriteTags.contains(tag)
+        ? favoriteTags.remove(tag)
+        : favoriteTags.add(tag);
     _p.setStringList(_favTagsKey, favoriteTags);
     notifyListeners();
   }
@@ -350,7 +380,8 @@ class LibraryStore extends ChangeNotifier {
       case LibrarySort.added:
         list.sort((a, b) => b.addedAt.compareTo(a.addedAt));
       case LibrarySort.title:
-        list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+        list.sort(
+            (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
     }
     return list;
   }
@@ -390,32 +421,104 @@ class LibraryStore extends ChangeNotifier {
   // ---------- 백업 / 복원 ----------
   /// 서재 정보(책 목록·태그·즐겨찾기·이어보기 쪽)를 JSON으로 내보냅니다.
   /// 만화 파일 자체는 포함하지 않아요.
-  String exportJson() {
+  /// 서재 정보(책 목록·태그·즐겨찾기·상태·이어보기 쪽)와 웹 북마크를 JSON으로 내보냅니다.
+  /// 만화 파일 자체는 포함하지 않아요.
+  String exportJson({List<Map<String, dynamic>> webBookmarks = const []}) {
     final rs = ReaderSettings.instance;
     return const JsonEncoder.withIndent('  ').convert({
       'app': 'toonhub',
       'type': 'library-backup',
-      'version': 1,
+      'version': 2,
       'exportedAt': DateTime.now().toIso8601String(),
       'favoriteTags': favoriteTags,
       'books': [
         for (final b in _books.values)
           {...b.toJson(), 'lastPage': rs.lastPage(b.path)}
       ],
+      if (webBookmarks.isNotEmpty) 'webBookmarks': webBookmarks,
     });
   }
 
-  /// 백업을 합칩니다. 같은 경로의 책은 백업 내용으로 덮어써요.
-  /// 돌려주는 값: 가져온 책 수
-  int importJson(String text) {
-    final data = jsonDecode(text);
+  static Map<String, dynamic> _parseBackup(String text) {
+    final Object? data;
+    try {
+      data = jsonDecode(text);
+    } on FormatException {
+      throw const FormatException('JSON 파일이 아니에요.');
+    }
     if (data is! Map || data['type'] != 'library-backup') {
       throw const FormatException('툰허브 서재 백업 파일이 아니에요.');
     }
+    return Map<String, dynamic>.from(data);
+  }
+
+  /// 복원하기 전에 무엇이 바뀌는지 미리 셉니다 (아무것도 바꾸지 않아요).
+  /// [webBookmarks]: 지금 기기의 웹 북마크 (주소 → JSON)
+  BackupPreview previewImport(
+    String text, {
+    Map<String, Map<String, dynamic>> webBookmarks = const {},
+    bool Function(String path)? fileExists,
+  }) {
+    final data = _parseBackup(text);
+    final exists = fileExists ?? _exists;
+    final rs = ReaderSettings.instance;
+    var added = 0, changed = 0, same = 0, missing = 0;
+    for (final e in (data['books'] ?? const []) as List) {
+      final m = Map<String, dynamic>.from(e as Map);
+      final path = m['path'] as String;
+      if (!exists(path)) missing++;
+      final cur = _books[path];
+      if (cur == null) {
+        added++;
+      } else {
+        final mine =
+            jsonEncode({...cur.toJson(), 'lastPage': rs.lastPage(path)});
+        final theirs = jsonEncode(
+            {...BookMeta.fromJson(m).toJson(), 'lastPage': m['lastPage'] ?? 0});
+        mine == theirs ? same++ : changed++;
+      }
+    }
+    var wAdded = 0, wChanged = 0, wSame = 0;
+    for (final e in (data['webBookmarks'] ?? const []) as List) {
+      final m = Map<String, dynamic>.from(e as Map);
+      final cur = webBookmarks[m['url']];
+      if (cur == null) {
+        wAdded++;
+      } else {
+        jsonEncode(cur) == jsonEncode(m) ? wSame++ : wChanged++;
+      }
+    }
+    return BackupPreview(
+      booksAdded: added,
+      booksChanged: changed,
+      booksUnchanged: same,
+      booksMissingFiles: missing,
+      webAdded: wAdded,
+      webChanged: wChanged,
+      webUnchanged: wSame,
+      version: (data['version'] ?? 1) as int,
+    );
+  }
+
+  static bool _exists(String path) =>
+      FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
+
+  /// 백업을 합칩니다. 같은 경로의 책은 백업 내용으로 덮어써요.
+  /// [skipMissingFiles]: 이 기기에 없는 파일의 책은 가져오지 않기
+  /// 돌려주는 값: 가져온 책 수. 웹 북마크는 [onWebBookmarks]로 넘겨요.
+  int importJson(
+    String text, {
+    bool skipMissingFiles = false,
+    bool Function(String path)? fileExists,
+    void Function(List<Map<String, dynamic>> webBookmarks)? onWebBookmarks,
+  }) {
+    final data = _parseBackup(text);
+    final exists = fileExists ?? _exists;
     var n = 0;
     for (final e in (data['books'] ?? const []) as List) {
       final m = Map<String, dynamic>.from(e as Map);
       final b = BookMeta.fromJson(m);
+      if (skipMissingFiles && !exists(b.path)) continue;
       _books[b.path] = b;
       final lp = m['lastPage'];
       if (lp is int) ReaderSettings.instance.saveLastPage(b.path, lp);
@@ -426,6 +529,57 @@ class LibraryStore extends ChangeNotifier {
     }
     _p.setStringList(_favTagsKey, favoriteTags);
     _save();
+    final web = [
+      for (final e in (data['webBookmarks'] ?? const []) as List)
+        Map<String, dynamic>.from(e as Map)
+    ];
+    if (web.isNotEmpty) onWebBookmarks?.call(web);
     return n;
   }
+
+  // ---------- 깨진 파일 경로 정리 ----------
+  /// 기기에서 찾을 수 없는 책들
+  List<BookMeta> missingBooks({bool Function(String path)? fileExists}) {
+    final exists = fileExists ?? _exists;
+    return [
+      for (final b in _books.values)
+        if (!exists(b.path)) b
+    ];
+  }
+
+  /// 찾을 수 없는 책을 서재에서 뺍니다 (되돌리기용으로 (책, 마지막 쪽) 반환)
+  List<(BookMeta, int)> removeMissing(
+      {bool Function(String path)? fileExists}) {
+    final rs = ReaderSettings.instance;
+    final gone = [
+      for (final b in missingBooks(fileExists: fileExists))
+        (b, rs.lastPage(b.path))
+    ];
+    for (final g in gone) {
+      _books.remove(g.$1.path);
+      _covers.remove(g.$1.path);
+      rs.removeRecentBook(g.$1.path);
+    }
+    if (gone.isNotEmpty) _save();
+    return gone;
+  }
+}
+
+/// 복원 미리보기 결과
+class BackupPreview {
+  final int booksAdded, booksChanged, booksUnchanged, booksMissingFiles;
+  final int webAdded, webChanged, webUnchanged;
+  final int version;
+  const BackupPreview({
+    required this.booksAdded,
+    required this.booksChanged,
+    required this.booksUnchanged,
+    required this.booksMissingFiles,
+    required this.webAdded,
+    required this.webChanged,
+    required this.webUnchanged,
+    required this.version,
+  });
+
+  int get totalChanges => booksAdded + booksChanged + webAdded + webChanged;
 }

@@ -4,6 +4,9 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'spread.dart';
+import 'tap_zones.dart';
+
 /// 자동 넘기기 방향: 앞장(다음 쪽) / 뒷장(이전 쪽)
 enum AutoTurnDirection { forward, backward }
 
@@ -52,7 +55,24 @@ class ReaderSettings extends ChangeNotifier {
   // ----- 공통 보조 -----
   bool keepScreenOn = true;
   double nightFilter = 0.0; // 0 = 끔, 최대 0.6
-  bool warmFilter = false; // 블루라이트 줄이기(주황빛)
+  /// 야간 색온도(블루라이트 줄이기) 0 = 끔 ~ 1 = 가장 따뜻하게
+  double warmth = 0.0;
+  bool get warmFilter => warmth > 0;
+  set warmFilter(bool v) => warmth = v ? (warmth > 0 ? warmth : 0.4) : 0;
+
+  /// 화면 반전 (흰 바탕 ↔ 검은 바탕), 대비 0.5 ~ 1.5
+  bool invert = false;
+  double contrast = 1.0;
+
+  // ----- 터치존 · 입력 -----
+  Map<TapZone, TapAction> tapZoneActions = Map.of(defaultTapZones);
+  bool swapZonesForRtl = true; // 오→왼 읽기에서 왼쪽/오른쪽 바꾸기
+  bool webTapZones = false; // 웹 뷰어에서도 터치존 (링크·버튼 아닌 곳)
+  bool wheelTurnsPages = true; // 페이지 모드에서 마우스 휠로 넘기기
+
+  // ----- 가로 2쪽 보기 -----
+  SpreadMode spreadMode = SpreadMode.landscape;
+  bool coverAlone = true; // 표지(첫 쪽)는 혼자
   double autoScrollSpeed = 60; // px/초 (웹 뷰어 · 세로 모드)
 
   // ----- 자동 넘기기 (이미지 뷰어) -----
@@ -77,7 +97,17 @@ class ReaderSettings extends ChangeNotifier {
     maxZoom = _p.getDouble('reader.maxZoom') ?? 4.0;
     keepScreenOn = _p.getBool('reader.keepScreenOn') ?? true;
     nightFilter = _p.getDouble('reader.nightFilter') ?? 0.0;
-    warmFilter = _p.getBool('reader.warmFilter') ?? false;
+    warmth = _p.getDouble('reader.warmth') ??
+        ((_p.getBool('reader.warmFilter') ?? false) ? 0.4 : 0.0);
+    invert = _p.getBool('reader.invert') ?? false;
+    contrast = (_p.getDouble('reader.contrast') ?? 1.0).clamp(0.5, 1.5);
+    tapZoneActions = decodeTapZones(_p.getString('reader.tapZones2'));
+    swapZonesForRtl = _p.getBool('reader.swapZonesForRtl') ?? true;
+    webTapZones = _p.getBool('reader.webTapZones') ?? false;
+    wheelTurnsPages = _p.getBool('reader.wheelTurnsPages') ?? true;
+    spreadMode = SpreadMode.values[(_p.getInt('reader.spreadMode') ?? 1)
+        .clamp(0, SpreadMode.values.length - 1)];
+    coverAlone = _p.getBool('reader.coverAlone') ?? true;
     autoScrollSpeed = _p.getDouble('reader.autoScrollSpeed') ?? 60;
     autoTurnDirection = AutoTurnDirection.values[
         (_p.getInt('reader.autoTurnDirection') ?? 0)
@@ -97,12 +127,36 @@ class ReaderSettings extends ChangeNotifier {
     _p.setDouble('reader.maxZoom', maxZoom);
     _p.setBool('reader.keepScreenOn', keepScreenOn);
     _p.setDouble('reader.nightFilter', nightFilter);
-    _p.setBool('reader.warmFilter', warmFilter);
+    _p.setDouble('reader.warmth', warmth);
+    _p.setBool('reader.invert', invert);
+    _p.setDouble('reader.contrast', contrast);
+    _p.setString('reader.tapZones2', encodeTapZones(tapZoneActions));
+    _p.setBool('reader.swapZonesForRtl', swapZonesForRtl);
+    _p.setBool('reader.webTapZones', webTapZones);
+    _p.setBool('reader.wheelTurnsPages', wheelTurnsPages);
+    _p.setInt('reader.spreadMode', spreadMode.index);
+    _p.setBool('reader.coverAlone', coverAlone);
     _p.setDouble('reader.autoScrollSpeed', autoScrollSpeed);
     _p.setInt('reader.autoTurnDirection', autoTurnDirection.index);
     _p.setInt('reader.autoTurnSeconds', autoTurnSeconds);
     _p.setBool('reader.autoTurnLoop', autoTurnLoop);
     _p.setBool('reader.backClosesViewer', backClosesViewer);
+    notifyListeners();
+  }
+
+  // ----- 작품별 읽기 방향 (없으면 기본 방향) -----
+  ReadDirection directionFor(String bookPath) {
+    final v = _p.getInt('reader.dir.$bookPath');
+    return v == null ? direction : ReadDirection.values[v.clamp(0, 1)];
+  }
+
+  bool hasBookDirection(String bookPath) =>
+      _p.containsKey('reader.dir.$bookPath');
+
+  void setBookDirection(String bookPath, ReadDirection? d) {
+    d == null
+        ? _p.remove('reader.dir.$bookPath')
+        : _p.setInt('reader.dir.$bookPath', d.index);
     notifyListeners();
   }
 
