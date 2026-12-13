@@ -11,6 +11,9 @@ void main(List<String> args) {
   if (args.length > 2) {
     File(args[2]).writeAsStringSync(popupCleanerJs(aggressive: true));
   }
+  if (args.length > 3) {
+    File(args[3]).writeAsStringSync(dialogGuardJs(block: true));
+  }
   File(args.length > 1 ? args[1] : 'page.js')
       .writeAsStringSync(adblockPageJs(strong));
 }

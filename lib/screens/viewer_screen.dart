@@ -296,7 +296,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   /// 이어보기·기록 저장 (로그인 콜백, 다른 도메인 주소는 저장하지 않음)
   void _record() {
     if (isResumableUrl(widget.site.url, _url) &&
-        !_bouncers.contains(historyKey(_url))) {
+        !_skipKeys.contains(historyKey(_url))) {
       store.recordVisit(widget.site.id, _title, _url);
       // 북마크한 작품의 회차면 '마지막 본 화 · 읽은 시각' 갱신
       store.updateProgress(widget.site.id, _url, _title);
@@ -326,6 +326,89 @@ class _ViewerScreenState extends State<ViewerScreen> {
   String? _bypassKey;
   bool get _bypassOnce => _bypassKey != null && _bypassKey == historyKey(_url);
   int _blockedCount = 0;
+
+  /// 최근에 막은 것 (⋮ > 막은 기록). 무엇이 막혔고 무엇이 안 막혔는지 확인용
+  final List<(DateTime, String)> _blockLog = [];
+
+  // ---------- 깨진 주소 건너뛰기 · 안전 복구 ----------
+  /// 404 · 광고 · 차단으로 끼어든 주소 (뒤로/앞으로 · 목록 복귀 · 이어보기에서 건너뜀)
+  final Set<String> _bad = {};
+
+  /// 잘 열렸던 주소 (다시 열 때 404면 일회용 중간 주소로 보고 복구)
+  final Set<String> _okKeys = {};
+  DateTime? _backIntentAt;
+  final _recoverGuard = RedirectGuard(windowMs: 10000, maxReturns: 3);
+
+  Set<String> get _skipKeys => {..._bouncers, ..._bad};
+
+  int get _msSinceBackIntent => _backIntentAt == null
+      ? -1
+      : DateTime.now().difference(_backIntentAt!).inMilliseconds;
+
+  /// 깨진 주소를 건너뛰고 가장 가까운 정상 페이지(없으면 마지막 정상 페이지 → 첫 화면)로
+  Future<void> _recover(String badUrl, String why) async {
+    final c = _c;
+    if (c == null) return;
+    _bad.add(historyKey(badUrl));
+    if (store.lastUrl[widget.site.id] == badUrl) {
+      store.forgetLastUrl(widget.site.id);
+    }
+    store.removeHistoryUrl(badUrl);
+    if (!_recoverGuard.tryReturn(DateTime.now().millisecondsSinceEpoch)) {
+      _log('복구가 반복돼서 멈춤: $badUrl');
+      _toastHome('$why 복구가 반복돼서 멈췄어요.');
+      return;
+    }
+    await c.stopLoading(); // 깨진 페이지가 기록에 들어가기 전이면 여기서 멈춤
+    final h = await _history();
+    final dest = recoveryDestination(
+      urls: h?.urls ?? const [],
+      current: h?.current ?? -1,
+      skip: _skipKeys,
+      lastGood: _lastGoodUrl,
+      home: widget.site.url,
+      badUrl: badUrl,
+    );
+    if (dest.steps == 0) {
+      // 지금 위치가 이미 정상 페이지: 움직이지 않음
+    } else if (dest.steps != null) {
+      await c.goBackOrForward(steps: dest.steps!);
+    } else {
+      await c.loadUrl(urlRequest: URLRequest(url: WebUri(dest.url!)));
+    }
+    _log('$why → 정상 페이지로 복구 (${Uri.tryParse(badUrl)?.host ?? badUrl})');
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          duration: const Duration(seconds: 4),
+          content: Text('$why 깨진 주소를 건너뛰고 돌아왔어요.'),
+          action: SnackBarAction(
+            label: '첫 화면',
+            onPressed: () => c.loadUrl(
+                urlRequest: URLRequest(url: WebUri(widget.site.url))),
+          ),
+        ));
+    }
+  }
+
+  void _toastHome(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        action: SnackBarAction(
+          label: '첫 화면',
+          onPressed: () => _c?.loadUrl(
+              urlRequest: URLRequest(url: WebUri(widget.site.url))),
+        ),
+      ));
+  }
+  void _log(String what) {
+    _blockLog.insert(0, (DateTime.now(), what));
+    if (_blockLog.length > 50) _blockLog.removeLast();
+  }
   final _guard = RedirectGuard();
   String _lastGoodUrl = '';
   String? _appliedSig;
@@ -336,11 +419,26 @@ class _ViewerScreenState extends State<ViewerScreen> {
   String? _dialogAllowKey; // '이 페이지 허용'을 누른 페이지
 
   /// 막으면 true. 막을 땐 알림에 '이 페이지 허용'을 붙여요.
+  /// 이 페이지에 광고 차단 기능이 켜져 있는지 (우회 강도와 별개, 일시 우회면 꺼짐)
+  bool _featureOn(String url) => AdBlockStore.instance.config.featureOnFor(url,
+      bypassOnce: _bypassKey != null && _bypassKey == historyKey(url));
+
   bool _blockDialog(JsDialogKind kind, String message, WebUri? frameUrl,
       bool? isMainFrame) {
     if (_dialogAllowKey == historyKey(_url)) return false;
     final store = AdBlockStore.instance;
+    try {
+      return _decideDialog(kind, message, frameUrl, isMainFrame, store);
+    } catch (_) {
+      // 판단 중 오류가 나도 '모두 막기'면 막아요 (네이티브 창이 새지 않게)
+      return store.config.dialogMode == DialogMode.all && _featureOn(_url);
+    }
+  }
+
+  bool _decideDialog(JsDialogKind kind, String message, WebUri? frameUrl,
+      bool? isMainFrame, AdBlockStore store) {
     final block = shouldBlockDialog(
+      blockAllApplies: _featureOn(_url),
       kind: kind,
       message: message,
       frameUrl: frameUrl?.toString() ?? '',
@@ -352,6 +450,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
     );
     if (block) {
       _blockedCount++;
+      _log('알림창(${kind.name}) 막음: '
+          '${message.trim().isEmpty ? '(빈 메시지)' : message.trim()}'
+          '${frameUrl == null ? '' : ' · ${frameUrl.host}'}');
       if (mounted) {
         final shown = message.trim().isEmpty
             ? '(빈 메시지)'
@@ -365,7 +466,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
             content: Text('대화상자를 막았어요: $shown'),
             action: SnackBarAction(
               label: '이 페이지 허용',
-              onPressed: () => _dialogAllowKey = historyKey(_url),
+              onPressed: () {
+                _dialogAllowKey = historyKey(_url);
+                _onAdblockChanged(); // 페이지 안 막기도 바로 풀기
+              },
             ),
           ));
       }
@@ -414,11 +518,41 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return null;
   }
 
+  Future<void> _showBlockLog() => showModalBottomSheet(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (ctx) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.6,
+          builder: (ctx, scroll) => ListView(controller: scroll, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                '지금 설정: ${_policyFor(_url).level.label} 단계 · 알림창 '
+                '${AdBlockStore.instance.config.dialogMode.label}'
+                '${_bypassOnce ? ' · 이 페이지 일시 우회 중' : ''}'
+                '${_dialogAllowKey == historyKey(_url) ? ' · 이 페이지 알림창 허용 중' : ''}',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+            ),
+            for (final (t, what) in _blockLog)
+              ListTile(
+                dense: true,
+                leading: Text(
+                    '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}'),
+                title: Text(what),
+              ),
+          ]),
+        ),
+      );
+
   Future<void> _cleanPopupsNow() async {
     final r = await _c
         ?.evaluateJavascript(source: popupCleanerJs(aggressive: true))
         .catchError((_) => null);
     final n = (r is num) ? r.toInt() : 0;
+    if (n > 0) _log('가운데 팝업 레이어 $n개 치움 (직접)');
     _toast(n > 0 ? '가운데 팝업 $n개를 치웠어요.' : '치울 팝업 레이어를 찾지 못했어요.');
   }
 
@@ -456,6 +590,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
               title: const Text('이 페이지 허용 취소'),
               onTap: () {
                 _dialogAllowKey = null;
+                _onAdblockChanged();
                 Navigator.pop(ctx);
               },
             ),
@@ -479,29 +614,62 @@ class _ViewerScreenState extends State<ViewerScreen> {
       ];
 
   /// 페이지 주소에 맞게 웹뷰의 차단 목록 · 넣을 스크립트를 바꿔요 (바뀐 경우만)
+  /// 이 페이지에서 alert · confirm · prompt를 페이지 안에서부터 막을지
+  bool _guardDialogs(String url) =>
+      _dialogAllowKey != historyKey(url) &&
+      pageBlocksAllDialogs(
+          _policyFor(url), AdBlockStore.instance.config.dialogMode,
+          blockAllApplies: _featureOn(url));
+
+  /// 페이지에 넣을 광고 차단 스크립트들 (다음에 열리는 페이지부터 · 모든 프레임 포함)
+  List<UserScript> _adblockScripts(String url) {
+    final p = _policyFor(url);
+    return [
+      if (p.active)
+        UserScript(
+          groupName: _adblockGroup,
+          source: adblockPageJs(p),
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+        ),
+      // '모두 막기': 페이지 스크립트가 실행되기 전에, iframe까지 alert/confirm/prompt 막기
+      if (_guardDialogs(url))
+        UserScript(
+          groupName: _adblockGroup,
+          source: dialogGuardJs(block: true),
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          forMainFrameOnly: false,
+        ),
+    ];
+  }
+
+  /// 설정 서명: 이 중 하나라도 바뀌면 웹뷰에 다시 적용 (우회 강도 · 차단 목록 ·
+  /// 숨김 선택자 · 알림창 모드 · 이 페이지 허용)
+  String _policySig(String url) {
+    final p = _policyFor(url);
+    return [
+      p.level.name,
+      p.blocks.join(','),
+      p.selectors.join(','),
+      AdBlockStore.instance.config.dialogMode.name,
+      _guardDialogs(url),
+    ].join('|');
+  }
+
   Future<void> _applyPolicy(String url) async {
     final c = _c;
     if (c == null) return;
-    final p = _policyFor(url);
-    final sig = '${p.level.name}|${p.blocks.join(',')}|${p.selectors.join(',')}';
+    final sig = _policySig(url);
     if (sig == _appliedSig) return;
     _appliedSig = sig;
     try {
       final st = await c.getSettings();
       if (st != null) {
-        st.contentBlockers = _blockersFor(p);
+        st.contentBlockers = _blockersFor(_policyFor(url));
         await c.setSettings(settings: st);
       }
       await c.removeUserScriptsByGroupName(groupName: _adblockGroup);
-      if (p.active) {
-        await c.addUserScript(
-          userScript: UserScript(
-            groupName: _adblockGroup,
-            source: adblockPageJs(p),
-            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
-          ),
-        );
-      }
+      final scripts = _adblockScripts(url);
+      if (scripts.isNotEmpty) await c.addUserScripts(userScripts: scripts);
     } catch (_) {
       _appliedSig = null; // 다음에 다시 시도
     }
@@ -511,6 +679,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
   void _applyPageAdblock() {
     _c
         ?.evaluateJavascript(source: adblockPageJs(_policyFor(_url)))
+        .catchError((_) => null);
+    // 지금 페이지(메인 프레임)의 alert/confirm/prompt 막기 · 되돌리기도 바로
+    _c
+        ?.evaluateJavascript(source: dialogGuardJs(block: _guardDialogs(_url)))
         .catchError((_) => null);
   }
 
@@ -524,6 +696,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   /// 막은 것을 알리고, 필요하면 '열기'로 한 번 허용
   void _notifyBlocked(String msg, {VoidCallback? open}) {
     _blockedCount++;
+    _log(msg);
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -558,16 +731,22 @@ class _ViewerScreenState extends State<ViewerScreen> {
     } else if (_lastGoodUrl.isNotEmpty) {
       final p = _policyFor(_lastGoodUrl);
       if (blockReason(s, p) != null) {
+        _bad.add(key);
         await c.stopLoading();
-        if (_guard.tryReturn(DateTime.now().millisecondsSinceEpoch)) {
-          final back = await _target(back: true);
-          if (back != null && await c.canGoBack()) {
-            await c.goBackOrForward(steps: back);
-          } else {
-            await c.loadUrl(urlRequest: URLRequest(url: WebUri(_lastGoodUrl)));
-          }
-          _notifyBlocked('광고 페이지로 넘어가는 것을 막고 되돌아왔어요.',
+        // 멈춘 뒤 웹뷰가 아직 원래(정상) 페이지에 있으면 그대로 둬요.
+        // 예전엔 여기서 무조건 '뒤로' 가서, 광고가 기록에 들어가기 전이면
+        // 보던 페이지보다 한 칸 더 뒤(중간 주소 → 404)로 가 버렸어요.
+        final cur = (await c.getUrl())?.toString();
+        final stillGood = cur == null ||
+            historyKey(cur) != key &&
+            !_skipKeys.contains(historyKey(cur)) &&
+            blockReason(cur, p) == null;
+        if (stillGood) {
+          _notifyBlocked('광고 페이지로 넘어가는 것을 막았어요.',
               open: () => _openAllowed(c, url));
+        } else if (_guard.tryReturn(DateTime.now().millisecondsSinceEpoch)) {
+          await _recover(s, '광고 이동을 막고');
+          _blockedCount++;
         } else {
           _notifyBlocked('광고 이동이 계속돼서 되돌리기를 멈췄어요.');
         }
@@ -643,7 +822,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final h = await _history();
     if (h == null) return null;
     final t =
-        smartHistoryTarget(h.urls, h.current, back: back, skip: _bouncers);
+        smartHistoryTarget(h.urls, h.current, back: back, skip: _skipKeys);
     return t == null ? null : t - h.current;
   }
 
@@ -651,6 +830,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<void> _webBack() async {
     final c = _c;
     if (c == null) return;
+    _backIntentAt = DateTime.now();
     final steps = await _target(back: true);
     if (steps != null) {
       await c.goBackOrForward(steps: steps);
@@ -663,6 +843,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<void> _webForward() async {
     final c = _c;
     if (c == null) return;
+    _backIntentAt = DateTime.now();
     final steps = await _target(back: false);
     if (steps != null) {
       await c.goBackOrForward(steps: steps);
@@ -680,7 +861,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
         h.urls,
         h.current,
         accept: (u) => isResumableUrl(widget.site.url, u),
-        skip: _bouncers,
+        skip: _skipKeys,
         rules: store.rulesFor(widget.site.id),
       );
       if (t != null) {
@@ -699,12 +880,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (h != null) {
       list = listReturnTarget(h.urls, h.current,
               accept: (u) => isResumableUrl(widget.site.url, u),
-              skip: _bouncers,
+              skip: _skipKeys,
               rules: store.rulesFor(widget.site.id)) !=
           null;
-      b = smartHistoryTarget(h.urls, h.current, back: true, skip: _bouncers) !=
+      b = smartHistoryTarget(h.urls, h.current, back: true, skip: _skipKeys) !=
           null;
-      f = smartHistoryTarget(h.urls, h.current, back: false, skip: _bouncers) !=
+      f = smartHistoryTarget(h.urls, h.current, back: false, skip: _skipKeys) !=
           null;
     } else {
       b = await c.canGoBack();
@@ -903,11 +1084,25 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final code = res.statusCode ?? 0;
     if (code != 404 && code != 410) return;
     final url = req.url.toString();
+    final key = historyKey(url);
+    final knownBad = _skipKeys.contains(key);
+    _bad.add(key); // 다음부터 뒤로/앞으로 · 목록 복귀에서 건너뜀
     if (store.lastUrl[widget.site.id] == url) {
       store.forgetLastUrl(widget.site.id);
     }
     store.removeHistoryUrl(url);
+    // 뒤로가기 직후 · 광고/중간 주소 · 다른 사이트 · 전에 열렸던 일회용 주소면 자동 복구
+    if (shouldAutoRecover(
+      msSinceBackIntent: _msSinceBackIntent,
+      knownBad: knownBad,
+      loadedOkBefore: _okKeys.contains(key),
+      crossSite: !sameSite(widget.site.url, url),
+    )) {
+      _recover(url, '페이지를 찾을 수 없어서($code)');
+      return;
+    }
     if (!mounted) return;
+    final back = _lastGoodUrl.isNotEmpty && historyKey(_lastGoodUrl) != key;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
@@ -915,9 +1110,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
         content: Text('페이지를 찾을 수 없어요 ($code). '
             '주소가 바뀌었거나 없어진 페이지예요.'),
         action: SnackBarAction(
-          label: '첫 화면',
-          onPressed: () =>
-              c.loadUrl(urlRequest: URLRequest(url: WebUri(widget.site.url))),
+          label: back ? '이전 페이지로' : '첫 화면',
+          onPressed: back
+              ? () => _recover(url, '없는 페이지라서')
+              : () => c.loadUrl(
+                  urlRequest: URLRequest(url: WebUri(widget.site.url))),
         ),
       ));
   }
@@ -946,6 +1143,20 @@ class _ViewerScreenState extends State<ViewerScreen> {
       return;
     }
     if (err.type == WebResourceErrorType.CANCELLED) return;
+    // 광고 차단기가 막은 주소 · 광고 · 거쳐 가는 주소로 갔다가 생긴 오류는 조용히 복구
+    final blockedByUs = err.description.contains('BLOCKED_BY_CLIENT') ||
+        blockReason(s, _policyFor(_lastGoodUrl.isEmpty ? s : _lastGoodUrl)) !=
+            null;
+    if (blockedByUs ||
+        shouldAutoRecover(
+          msSinceBackIntent: _msSinceBackIntent,
+          knownBad: _skipKeys.contains(historyKey(s)),
+          loadedOkBefore: false,
+          crossSite: false,
+        )) {
+      _recover(s, blockedByUs ? '막힌 광고 주소라서' : '열 수 없는 주소라서');
+      return;
+    }
     _toast('페이지를 열지 못했어요: ${err.description}\n$s');
   }
 
@@ -983,6 +1194,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
         await _pickDialogMode();
       case 'cleanpopups':
         await _cleanPopupsNow();
+      case 'blocklog':
+        await _showBlockLog();
       case 'adrules':
         await showAdblockRulesSheet(context, _url);
       case 'turn':
@@ -1068,6 +1281,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
               checked: _bypassOnce,
               enabled: _bypassOnce || _policyFor(_url).active,
               child: const Text('일시 우회 (이 페이지만 차단 끄기)'),
+            ),
+            PopupMenuItem(
+              value: 'blocklog',
+              enabled: _blockLog.isNotEmpty,
+              child: Text('막은 기록 (${_blockLog.length})'),
             ),
             PopupMenuItem(
               value: 'cleanpopups',
@@ -1194,9 +1412,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
                         source: _tapZoneJs,
                         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
                       ),
+                      // 첫 페이지부터 광고 차단 · 알림창 막기 (설정은 뒤에서 바뀌면 다시 적용)
+                      ..._adblockScripts(_startUrl),
                     ]),
                     onWebViewCreated: (c) {
                       _c = c;
+                      // 처음 넣은 스크립트와 같은 설정이면 다시 넣지 않도록 서명 기록
+                      _appliedSig = _policySig(_startUrl);
                       c.addJavaScriptHandler(
                         handlerName: 'toonhubTap',
                         callback: (args) => _onPageTap(args),
@@ -1228,12 +1450,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
                       _loadStoppedAt = DateTime.now();
                       _applyPageSettings(force: true); // 새 페이지에 필터 · 터치존
                       if (url != null &&
+                          !_skipKeys.contains(historyKey(url.toString())) &&
                           blockReason(url.toString(),
                                   _policyFor(_lastGoodUrl.isEmpty
                                       ? url.toString()
                                       : _lastGoodUrl)) ==
                               null) {
                         _lastGoodUrl = url.toString();
+                        _okKeys.add(historyKey(url.toString()));
                       }
                       _applyPageAdblock(); // 광고 자리 숨기기 · (강화) 안내 막 치우기
 

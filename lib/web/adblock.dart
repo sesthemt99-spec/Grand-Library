@@ -152,9 +152,13 @@ bool shouldBlockDialog({
   required BlockPolicy policy,
   required DialogMode mode,
   required int recentCount,
+  bool blockAllApplies = false,
 }) {
-  if (!policy.active || mode == DialogMode.off) return false;
-  if (mode == DialogMode.all) return true;
+  if (mode == DialogMode.off) return false;
+  // '모두 막기'는 우회 강도(끄기 포함)와 상관없이, 이 페이지에 광고 차단 기능이
+  // 켜져 있으면(전역 또는 사이트 켬, 일시 우회 아님) 다 막아요.
+  if (mode == DialogMode.all) return blockAllApplies || policy.active;
+  if (!policy.active) return false;
   if (kind == JsDialogKind.beforeUnload) return true;
   if (isMainFrame == false) return true;
   if (frameUrl.isNotEmpty && pageUrl.isNotEmpty) {
@@ -189,36 +193,64 @@ String popupCleanerJs({bool aggressive = false, bool watch = false}) => '''
   var here = base(location.hostname);
   var AD = /(광고|이벤트|당첨|축하|쿠폰|무료|설치|다운로드|바로\\s*가기|sponsor|advert|promo|popup|pop-up|casino|bonus|ad\\s*-?block|광고\\s*차단)/i;
   function hostOf(u){ try { return new URL(u, location.href).hostname; } catch(e){ return ''; } }
+  function foreign(u){ var h = hostOf(u); return !h || base(h) !== here; }
+  function broken(g){ return g.complete && g.naturalWidth === 0 && (g.currentSrc || g.getAttribute('src')); }
   function signal(el){
-    if (el.querySelector('input:not([type=hidden]),textarea,select,form,[contenteditable=true]')) return -1;
+    // 실제 입력칸(아이디 · 비밀번호 · 검색 등)이 있는 창은 사이트 기능이라 건드리지 않음.
+    // 버튼만 든 form(예: <form method=dialog>)은 입력칸으로 보지 않아요.
+    if (el.querySelector && el.querySelector('input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]),textarea,select,[contenteditable=true]')) return -1;
     var s = 0, i;
-    var fr = el.querySelectorAll('iframe');
-    for (i = 0; i < fr.length; i++) { var h = hostOf(fr[i].src); if (!h || base(h) !== here) { s += 2; break; } }
-    var im = el.querySelectorAll('img');
-    for (i = 0; i < im.length; i++) {
-      var g = im[i];
-      if (g.complete && g.naturalWidth === 0 && (g.currentSrc || g.getAttribute('src'))) { s += 2; break; }
-    }
-    var a = el.querySelectorAll('a[href]'), ext = 0;
+    // 레이어 자체가 다른 사이트 iframe인 경우 (화면을 덮는 광고 iframe)
+    if (el.tagName === 'IFRAME' && foreign(el.src)) s += 2;
+    if (el.tagName === 'IMG' && broken(el)) s += 2;
+    var fr = el.querySelectorAll ? el.querySelectorAll('iframe') : [];
+    for (i = 0; i < fr.length; i++) { if (foreign(fr[i].src)) { s += 2; break; } }
+    var im = el.querySelectorAll ? el.querySelectorAll('img') : [];
+    for (i = 0; i < im.length; i++) { if (broken(im[i])) { s += 2; break; } }
+    var a = el.querySelectorAll ? el.querySelectorAll('a[href]') : [], ext = 0;
     for (i = 0; i < a.length; i++) { var ah = hostOf(a[i].href); if (ah && base(ah) !== here) ext++; }
     if (a.length > 0 && ext === a.length) s += 1;
     var name = (el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '');
     if (AD.test(name) || AD.test((el.innerText || '').slice(0, 400))) s += 1;
     return s;
   }
-  function hide(el){ el.style.setProperty('display', 'none', 'important');
+  function hide(el){
+    if (el.tagName === 'DIALOG' && el.open && el.close) { try { el.close(); } catch(e){} }
+    el.style.setProperty('display', 'none', 'important');
     el.setAttribute('data-toonhub-hidden', 'popup'); }
+  function layered(el){
+    var cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return null;
+    var z = parseInt(cs.zIndex, 10); if (isNaN(z)) z = 0;
+    var top = el.tagName === 'DIALOG' && el.open;
+    if (cs.position === 'fixed' || top || (cs.position === 'absolute' && z >= 100)) return cs;
+    return null;
+  }
+  // 화면 가운데 점에 겹친 요소들과 그 조상 중, 떠 있는(fixed · 높은 absolute · 열린 dialog) 것들.
+  // 깊이에 상관없이 찾아요 (React 같은 앱은 여러 겹 안쪽에 레이어를 둬요).
+  function candidates(W, H){
+    var out = [], seen = [], pts = [[W/2, H/2], [W/2, H*0.4], [W/2, H*0.6]];
+    var add = function(el){ if (seen.indexOf(el) < 0) { seen.push(el); out.push(el); } };
+    pts.forEach(function(p){
+      var stack = document.elementsFromPoint ? document.elementsFromPoint(p[0], p[1]) : [];
+      for (var i = 0; i < stack.length; i++) {
+        for (var e = stack[i]; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+          if (layered(e)) add(e);
+        }
+      }
+    });
+    document.querySelectorAll('dialog[open]').forEach(add);
+    return out;
+  }
   function sweep(){
     if (!document.body) return 0;
     var W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2, n = 0, backs = [];
-    var els = document.querySelectorAll('body > *, body > * > *, body > * > * > *');
+    var els = candidates(W, H);
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (el.hasAttribute('data-toonhub-hidden')) continue;
-      var cs = getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-      var z = parseInt(cs.zIndex, 10); if (isNaN(z)) z = 0;
-      if (cs.position !== 'fixed' && !(cs.position === 'absolute' && z >= 100)) continue;
+      if (el.closest && el.closest('[data-toonhub-hidden]')) continue;
+      if (!layered(el)) continue;
       var r = el.getBoundingClientRect();
       if (r.width < 100 || r.height < 60) continue;
       // 위 · 아래 가장자리에 붙은 얇은 막대(사이트 메뉴)는 건드리지 않음
@@ -227,7 +259,7 @@ String popupCleanerJs({bool aggressive = false, bool watch = false}) => '''
       var full = r.width >= W * 0.9 && r.height >= H * 0.9;
       var sg = signal(el);
       if (sg < 0) continue;
-      // 화면 전체를 덮는 막: 안에 광고 신호가 있으면 숨기고, 아니면 뒤 막 후보로
+      // 화면 전체를 덮는 막: 안(또는 자신)에 광고 신호가 있으면 숨기고, 아니면 뒤 막 후보로
       if (full && sg < 2) { backs.push(el); continue; }
       if (sg >= 2 || aggr) { hide(el); n++; }
     }
@@ -235,6 +267,7 @@ String popupCleanerJs({bool aggressive = false, bool watch = false}) => '''
     if (n > 0 || aggr) {
       for (var j = 0; j < backs.length; j++) {
         var b = backs[j];
+        if (b.hasAttribute('data-toonhub-hidden')) continue;
         if ((b.innerText || '').trim().length < 30 || aggr) { hide(b); n++; }
       }
     }
@@ -256,13 +289,39 @@ String popupCleanerJs({bool aggressive = false, bool watch = false}) => '''
       var wait = Math.max(0, 600 - (Date.now() - last));
       t = setTimeout(function(){ t = null; last = Date.now(); sweep(); }, wait);
     }).observe(document.documentElement, { childList: true, subtree: true,
-      attributes: true, attributeFilter: ['style', 'class'] });
+      attributes: true, attributeFilter: ['style', 'class', 'open'] });
     // 이미지가 늦게 깨지는 경우를 위해 한 번 더
     setTimeout(sweep, 2500);
   }
   return total;
 })($aggressive, $watch)
 ''';
+
+/// 페이지 안에서 alert · confirm · prompt 자체를 막는 스크립트 (모든 프레임, 문서 시작 시).
+/// 네이티브 처리기(onJsConfirm 등)가 1차로 막고, 이건 2차 방어예요.
+/// [block]이 false면 원래 함수로 되돌려요 ('이 페이지 허용', 모드 변경 시).
+String dialogGuardJs({required bool block}) => '''
+(function(block){
+  try {
+    if (!window.__toonhubDlg) window.__toonhubDlg = {
+      a: window.alert, c: window.confirm, p: window.prompt };
+    var o = window.__toonhubDlg;
+    if (block) {
+      window.alert = function(){ };
+      window.confirm = function(){ return false; };
+      window.prompt = function(){ return null; };
+      window.onbeforeunload = null;
+    } else {
+      window.alert = o.a; window.confirm = o.c; window.prompt = o.p;
+    }
+  } catch (e) {}
+})($block)
+''';
+
+/// 이 페이지에서 알림창을 페이지 안에서부터 막을지 ('모두 막기' 모드일 때)
+bool pageBlocksAllDialogs(BlockPolicy policy, DialogMode mode,
+        {bool blockAllApplies = false}) =>
+    mode == DialogMode.all && (policy.active || blockAllApplies);
 
 /// 이 도메인(사이트)에 대한 사용자 설정
 class DomainBlockSettings {
@@ -362,6 +421,11 @@ class AdBlockConfig {
 
   DomainBlockSettings settingsFor(String url) =>
       domains[domainKey(url)] ?? const DomainBlockSettings();
+
+  /// 이 페이지에 광고 차단 기능 자체가 켜져 있는지 (우회 강도와 별개).
+  /// 알림창 '모두 막기'가 이것을 기준으로 해요.
+  bool featureOnFor(String url, {bool bypassOnce = false}) =>
+      !bypassOnce && (settingsFor(url).enabled ?? enabled);
 
   /// 페이지 주소에 맞는 규칙. [bypassOnce]면 이 페이지만 끔.
   BlockPolicy policyFor(String pageUrl, {bool bypassOnce = false}) {
