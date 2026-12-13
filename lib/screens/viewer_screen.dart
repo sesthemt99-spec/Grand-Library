@@ -273,6 +273,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
         _toggleDesktop();
       case 'auto':
         _toggleAutoScroll();
+      case 'awake':
+        ReaderSettings.instance.update((s) => s.keepScreenOn = !s.keepScreenOn);
       case 'assist':
         showQuickAssistSheet(context);
       case 'top':
@@ -343,6 +345,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
               value: 'auto',
               checked: _autoScroll != null,
               child: const Text('자동 스크롤'),
+            ),
+            CheckedPopupMenuItem(
+              value: 'awake',
+              checked: ReaderSettings.instance.keepScreenOn,
+              child: const Text('화면 켜짐 유지'),
             ),
             const PopupMenuItem(value: 'assist', child: Text('밝기 · 보기 보조')),
             PopupMenuItem(value: 'top', child: Text('맨 위로')),
@@ -432,6 +439,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                 },
               ),
               const Positioned.fill(child: NightFilterOverlay()),
+              if (_autoScroll != null) _autoScrollPill(),
               if (_progress < 1)
                 Positioned(
                   top: 0,
@@ -458,6 +466,60 @@ class _ViewerScreenState extends State<ViewerScreen> {
           ),
         ),
       )),
+    );
+  }
+
+  /// 자동 스크롤 중임을 알려 주는 알약 모양 표시 (속도 조절 · 멈춤)
+  Widget _autoScrollPill() {
+    final rs = ReaderSettings.instance;
+    void speed(double d) => rs.update(
+        (s) => s.autoScrollSpeed = (s.autoScrollSpeed + d).clamp(10.0, 400.0));
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 16,
+      child: SafeArea(
+        child: Center(
+          child: ListenableBuilder(
+            listenable: rs,
+            builder: (context, _) => Material(
+              color: Colors.black.withValues(alpha: 0.7),
+              shape: const StadiumBorder(),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                  tooltip: '자동 스크롤 멈추기',
+                  color: Colors.white,
+                  icon: const Icon(Icons.pause),
+                  onPressed: _toggleAutoScroll,
+                ),
+                Text('자동 스크롤 ${rs.autoScrollSpeed.round()}px/초',
+                    style: const TextStyle(color: Colors.white, fontSize: 13)),
+                IconButton(
+                  tooltip: '느리게',
+                  color: Colors.white70,
+                  icon: const Icon(Icons.remove),
+                  onPressed: () => speed(-10),
+                ),
+                IconButton(
+                  tooltip: '빠르게',
+                  color: Colors.white70,
+                  icon: const Icon(Icons.add),
+                  onPressed: () => speed(10),
+                ),
+                if (rs.keepScreenOn)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 12),
+                    child: Tooltip(
+                      message: '화면 켜짐 유지 중',
+                      child: Icon(Icons.light_mode,
+                          size: 16, color: Color(0xFF8BD5A8)),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

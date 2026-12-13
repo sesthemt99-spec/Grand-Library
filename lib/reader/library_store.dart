@@ -54,7 +54,15 @@ class BookMeta {
       FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
 }
 
-enum LibrarySort { recentRead, added, title }
+enum LibrarySort {
+  recentRead('최근 읽은 순', '최근'),
+  added('추가한 순', '추가'),
+  title('제목 순', '제목');
+
+  final String label;
+  final String short;
+  const LibrarySort(this.label, this.short);
+}
 
 /// 검색어 해석 결과. "tag:액션 -tag:공포 제목" 형식을 지원합니다.
 class LibraryQuery {
@@ -77,6 +85,38 @@ class LibraryQuery {
       }
     }
     return LibraryQuery(inc, exc, words.join(' '));
+  }
+
+  // ---------- 검색창 글자 다루기 (칩 → 검색어) ----------
+
+  /// 자동완성 칩을 눌렀을 때: 입력 중이던 마지막 단어가 태그 일부라면 그 단어를
+  /// 바꾸고, 아니면 맨 뒤에 붙입니다. 이미 있는 태그는 다시 넣지 않아요.
+  static String applyTag(String text, String tag, {bool exclude = false}) {
+    final token = '${exclude ? '-' : ''}tag:$tag';
+    final words =
+        text.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.contains(token)) return '${words.join(' ')} ';
+    // 반대 부호의 같은 태그는 지웁니다 (tag:x ↔ -tag:x)
+    words.remove('${exclude ? '' : '-'}tag:$tag');
+    final endsWithSpace = text.isNotEmpty && text.endsWith(' ');
+    if (!endsWithSpace && words.isNotEmpty) {
+      final last = words.last.toLowerCase();
+      final bare = last.replaceFirst(RegExp(r'^-?tag:'), '');
+      final partial = bare.isNotEmpty && tag.contains(normalizeTag(bare));
+      if (partial) words.removeLast();
+    }
+    words.add(token);
+    return '${words.join(' ')} ';
+  }
+
+  /// 검색어에서 태그 하나 지우기 (활성 칩의 x 버튼)
+  static String removeTag(String text, String tag) {
+    final words = text
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty && w != 'tag:$tag' && w != '-tag:$tag');
+    final s = words.join(' ');
+    return s.isEmpty ? '' : '$s ';
   }
 
   bool matches(BookMeta b) {
@@ -111,6 +151,8 @@ class LibraryStore extends ChangeNotifier {
 
   Future<void> load() async {
     _p = await SharedPreferences.getInstance();
+    _books.clear();
+    _covers.clear();
     final raw = _p.getString(_key);
     if (raw != null) {
       try {
@@ -176,6 +218,78 @@ class LibraryStore extends ChangeNotifier {
     if (b == null || title.trim().isEmpty) return;
     b.title = title.trim();
     _save();
+  }
+
+  // ---------- 여러 권에 한 번에 ----------
+  /// 여러 책에 태그를 더합니다 (이미 있는 태그는 그대로)
+  void addTags(Iterable<String> paths, Iterable<String> tags) {
+    final add = {for (final t in tags) if (t.trim().isNotEmpty) normalizeTag(t)};
+    if (add.isEmpty) return;
+    for (final path in paths) {
+      final b = _books[path];
+      if (b == null) continue;
+      b.tags = {...b.tags, ...add}.toList()..sort();
+    }
+    _save();
+  }
+
+  /// 여러 책에서 태그 하나를 뺍니다
+  void removeTagFrom(Iterable<String> paths, String tag) {
+    for (final path in paths) {
+      _books[path]?.tags.remove(tag);
+    }
+    _save();
+  }
+
+  void setFavorite(Iterable<String> paths, bool v) {
+    for (final path in paths) {
+      _books[path]?.favorite = v;
+    }
+    _save();
+  }
+
+  /// 서재 전체에서 태그 이름 바꾸기 (같은 이름이 있으면 합쳐져요)
+  void renameTag(String from, String to) {
+    final t = normalizeTag(to);
+    if (t.isEmpty || t == from) return;
+    for (final b in _books.values) {
+      if (b.tags.remove(from)) b.tags = {...b.tags, t}.toList()..sort();
+    }
+    final i = favoriteTags.indexOf(from);
+    if (i >= 0) {
+      favoriteTags.contains(t) ? favoriteTags.removeAt(i) : favoriteTags[i] = t;
+      _p.setStringList(_favTagsKey, favoriteTags);
+    }
+    _save();
+  }
+
+  /// 서재 전체에서 태그 지우기
+  void deleteTag(String tag) {
+    for (final b in _books.values) {
+      b.tags.remove(tag);
+    }
+    if (favoriteTags.remove(tag)) _p.setStringList(_favTagsKey, favoriteTags);
+    _save();
+  }
+
+  /// 선택한 책들에 붙은 태그와 그 개수 (일괄 편집 화면용)
+  Map<String, int> tagCounts(Iterable<String> paths) {
+    final m = <String, int>{};
+    for (final path in paths) {
+      for (final t in _books[path]?.tags ?? const <String>[]) {
+        m[t] = (m[t] ?? 0) + 1;
+      }
+    }
+    return m;
+  }
+
+  // ---------- 목록 정렬 (기억) ----------
+  LibrarySort get sort =>
+      LibrarySort.values[(_p.getInt('library.sort') ?? 0)
+          .clamp(0, LibrarySort.values.length - 1)];
+  void setSort(LibrarySort s) {
+    _p.setInt('library.sort', s.index);
+    notifyListeners();
   }
 
   void setTags(String path, Iterable<String> tags) {
