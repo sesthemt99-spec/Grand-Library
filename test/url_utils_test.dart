@@ -113,7 +113,9 @@ void main() {
         'AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 '
         'Chrome/143.0.7499.40 Safari/537.36';
     final ua = desktopUserAgentFrom(mobile);
-    expect(ua, contains('Windows NT 10.0'));
+    // 안드로이드 Chrome '데스크톱 사이트'와 같은 X11; Linux (기기 정보와 어긋나지 않게)
+    expect(ua, startsWith('Mozilla/5.0 (X11; Linux x86_64)'));
+    expect(ua, isNot(contains('Windows')));
     expect(ua, contains('Chrome/143.0.7499.40'));
     expect(ua, isNot(contains('wv')));
     expect(ua, isNot(contains('Android')));

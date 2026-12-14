@@ -151,7 +151,10 @@ void main() {
     });
     final p = c.policyFor(page);
     final css = cosmeticCss(p);
-    expect(css, contains('.top-banner { display: none !important; }'));
+    expect(
+        css,
+        contains(
+            '.top-banner:not([data-toonhub-keep]) { display: none !important; }'));
     expect(css, isNot(contains('bad { x }'))); // 잘못된 선택자는 빼기
     expect('{ display'.allMatches(css).length, p.selectors.length - 1);
     expect(adblockPageJs(p), contains('__toonhubOpenGuard')); // 강화 전용
@@ -287,7 +290,9 @@ void main() {
     expect(js, contains(r'/(광고|'));
     expect(js, contains(r'바로\s*가기')); // 정규식 이스케이프 유지
     expect(js, contains(r'$/.test('));
-    expect(js, endsWith('})(true, false)\n'));
+    // 보안 확인 화면에서는 건너뛰도록 감싸져 있어요
+    expect(js, startsWith('if (!(function(){try{'));
+    expect(js, contains('})(true, false)\n'));
     expect(popupCleanerJs(watch: true), contains('MutationObserver'));
     final strongJs = adblockPageJs(
         const AdBlockConfig(level: BypassLevel.strong).policyFor(page));
@@ -325,7 +330,8 @@ void main() {
       final on = dialogGuardJs(block: true);
       expect(on, contains('window.confirm = function(){ return false; }'));
       expect(on, contains('window.prompt = function(){ return null; }'));
-      expect(on, endsWith('})(true)\n'));
+      expect(on, startsWith('if (!(function(){try{'));
+      expect(on, contains('})(true)\n'));
       expect(dialogGuardJs(block: false), contains('window.confirm = o.c'));
     });
     test('가운데 레이어 찾기는 깊이와 상관없이 (elementsFromPoint)', () {

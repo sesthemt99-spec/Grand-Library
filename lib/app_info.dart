@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.13.0';
-const int appBuild = 26;
+const String appVersion = '1.13.1';
+const int appBuild = 27;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.13.1', '"보안 확인 수행 중" 무한 반복 해결', [
+    'PC 보기 브라우저 정보를 기기와 어긋나지 않게 (Cloudflare가 봇으로 보던 문제)',
+    '보안 확인 화면 · Turnstile에는 광고 차단 · 리다이렉트 막기 · 팝업 치우기 · 알림창 막기가 끼어들지 않아요',
+    '보안 확인이 반복되면 외부 브라우저(Chrome)로 바로 열기',
+  ]),
   PatchNote('1.13.0', '앱 정보 · 패치노트', [
     '설정 > 서재 · 데이터 · 보안 > 앱 정보에 버전 · 제작자 · 패치노트 표시',
   ]),

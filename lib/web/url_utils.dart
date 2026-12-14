@@ -116,7 +116,9 @@ IntentTarget? parseIntentUrl(String s) {
     final decoded = Uri.decodeComponent(fb);
     final u = Uri.tryParse(decoded);
     // 절대 주소(http/https)만 받습니다. 상대 경로면 404가 나요.
-    if (u != null && u.hasScheme && u.host.isNotEmpty &&
+    if (u != null &&
+        u.hasScheme &&
+        u.host.isNotEmpty &&
         (u.scheme == 'https' || u.scheme == 'http')) {
       fallback = decoded;
     }
@@ -144,6 +146,9 @@ IntentTarget? parseIntentUrl(String s) {
 String desktopUserAgentFrom(String mobileUA) {
   final chrome = RegExp(r'Chrome/([\d.]+)').firstMatch(mobileUA)?.group(1);
   final version = chrome ?? '140.0.0.0';
-  return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+  // 안드로이드 Chrome의 '데스크톱 사이트'와 같은 모양(X11; Linux). 예전엔 Windows로 꾸몄는데,
+  // 웹뷰가 함께 보내는 정보(navigator.platform 'Linux …', Client Hints 'Android')와 어긋나
+  // Cloudflare 같은 보안 확인이 봇으로 보고 무한 반복되곤 했어요.
+  return 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/$version Safari/537.36';
 }
