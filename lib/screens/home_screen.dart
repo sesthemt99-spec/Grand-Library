@@ -34,7 +34,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _open(Site site, String url) {
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ViewerScreen(store: store, site: site, initialUrl: url),
+      builder: (_) => ViewerScreen(
+        store: store,
+        site: site,
+        initialUrl: url,
+        // '돌아가기' 버튼에 보일 이전 화면 이름
+        returnLabel: switch (_tab) {
+          0 => '서비스 목록',
+          1 => '북마크',
+          2 => '최근 기록',
+          _ => '서재',
+        },
+      ),
     ));
   }
 

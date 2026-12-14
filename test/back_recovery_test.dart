@@ -10,53 +10,37 @@ void main() {
   const ep5 = 'https://comic.example.com/series/1/ep/5';
   const ad = 'https://win.adnetwork.biz/landing';
 
-  group('깨진 주소 복구 위치 (recoveryDestination)', () {
+  group('깨진 주소 복구 위치 (recoveryDestination, 한 단계씩)', () {
     test('광고가 기록에 들어가기 전이면 그대로 머묾 (예전엔 한 칸 더 뒤로 가서 404)', () {
       final d = recoveryDestination(
           urls: [list, bridge, ep5],
           current: 2,
-          skip: const {},
           lastGood: ep5,
           home: home,
           badUrl: ad);
       expect(d.steps, 0);
     });
-    test('광고 페이지가 이미 기록에 들어왔으면 바로 앞 정상 페이지로', () {
+    test('깨진 주소가 지금 위치면 바로 앞 한 칸만 (여러 칸 점프 안 함)', () {
       final d = recoveryDestination(
           urls: [list, ep5, ad],
           current: 2,
-          skip: {historyKey(ad)},
           lastGood: ep5,
           home: home,
           badUrl: ad);
       expect(d.steps, -1);
-    });
-    test('뒤로가기로 중간 주소(404)에 닿으면 그것을 건너뛰고 더 앞 정상 페이지로', () {
-      // [목록, 중간(404), 4화, 5화]에서 5화 → 뒤로 → 4화 → 뒤로 → 중간(404)
-      final d = recoveryDestination(
-          urls: [list, bridge, ep4, ep5],
-          current: 1,
-          skip: {historyKey(bridge)},
-          lastGood: ep4,
+      // 앞 칸도 중간 주소여도 한 칸만 (다음은 사용자가 ‹로 직접)
+      final d2 = recoveryDestination(
+          urls: [list, bridge, ad],
+          current: 2,
+          lastGood: list,
           home: home,
-          badUrl: bridge);
-      expect(d.steps, -1); // 목록으로
+          badUrl: ad);
+      expect(d2.steps, -1);
     });
-    test('앞쪽에 정상 페이지가 없으면 다음 정상 페이지, 그것도 없으면 마지막 정상 · 첫 화면', () {
-      expect(
-          recoveryDestination(
-                  urls: [bridge, ep5],
-                  current: 0,
-                  skip: {historyKey(bridge)},
-                  lastGood: ep5,
-                  home: home,
-                  badUrl: bridge)
-              .steps,
-          1);
+    test('앞 칸이 없으면 마지막 정상 페이지, 그것도 없으면 첫 화면', () {
       final noHist = recoveryDestination(
           urls: const [],
           current: -1,
-          skip: const {},
           lastGood: ep5,
           home: home,
           badUrl: bridge);
@@ -64,11 +48,61 @@ void main() {
       final onlyBad = recoveryDestination(
           urls: [bridge],
           current: 0,
-          skip: {historyKey(bridge)},
           lastGood: bridge,
           home: home,
           badUrl: bridge);
       expect(onlyBad.url, home);
+    });
+  });
+
+  group('뒤로 한 칸 뒤 튕김 막기 (isBounceBack)', () {
+    test('뒤로 간 직후 조작 없이 방금 떠난 주소로 가면 튕김', () {
+      expect(
+          isBounceBack(
+              msSinceBackIntent: 300,
+              hasGesture: false,
+              targetUrl: '$ep5#top',
+              leftUrl: ep5),
+          isTrue);
+    });
+    test('사용자가 누른 이동 · 다른 주소 · 시간이 지난 뒤는 아님', () {
+      bool b({int ms = 300, bool? g = false, String t = ep5}) => isBounceBack(
+          msSinceBackIntent: ms, hasGesture: g, targetUrl: t, leftUrl: ep5);
+      expect(b(g: true), isFalse);
+      expect(b(t: ep4), isFalse);
+      expect(b(ms: 5000), isFalse);
+      expect(b(ms: -1), isFalse);
+      expect(
+          isBounceBack(
+              msSinceBackIntent: 100,
+              hasGesture: false,
+              targetUrl: ep5,
+              leftUrl: ''),
+          isFalse);
+    });
+  });
+
+  group('돌아가기 버튼 이름', () {
+    test('기록 안 작품 목록으로 갈 때는 그 페이지 이름', () {
+      expect(returnButtonLabel(targetTitle: '원피스 - 목록', targetUrl: list),
+          '원피스 - 목록');
+      // 제목이 없으면 도메인/경로
+      expect(returnButtonLabel(targetTitle: null, targetUrl: list),
+          'comic.example.com/1');
+      expect(returnButtonLabel(targetTitle: list, targetUrl: list),
+          'comic.example.com/1');
+    });
+    test('뷰어를 닫을 때는 앱의 이전 화면 이름, 모를 때만 기본값', () {
+      expect(returnButtonLabel(previousScreen: '북마크'), '북마크');
+      expect(returnButtonLabel(previousScreen: '  '), '목록');
+      expect(returnButtonLabel(), '목록');
+    });
+    test('페이지 이름', () {
+      expect(pageLabel('  제목  ', 'https://a.com/x'), '제목');
+      expect(pageLabel('', 'https://www.a.com/'), 'a.com');
+      expect(pageLabel(null, 'https://a.com/%EB%A7%8C%ED%99%94'), 'a.com/만화');
+      // '%'가 든 경로도 오류 없이 (두 번 풀다가 죽던 것)
+      expect(pageLabel(null, 'https://a.com/100%25-free'), 'a.com/100%-free');
     });
   });
 
