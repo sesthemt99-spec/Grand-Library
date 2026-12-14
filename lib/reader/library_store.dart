@@ -388,6 +388,12 @@ class LibraryStore extends ChangeNotifier {
   }
 
   // ---------- 표지 (첫 페이지만 읽어 메모리에 캐시) ----------
+  /// 표지 미리보기 메모리 비우기 (설정 > 캐시 정리). 다음에 볼 때 다시 읽어요.
+  void clearCoverCache() {
+    _covers.clear();
+    notifyListeners();
+  }
+
   Future<Uint8List?> cover(String path) =>
       _covers.putIfAbsent(path, () => _readCover(path));
 
@@ -452,7 +458,7 @@ class LibraryStore extends ChangeNotifier {
       throw const FormatException('JSON 파일이 아니에요.');
     }
     if (data is! Map || data['type'] != 'library-backup') {
-      throw const FormatException('툰허브 서재 백업 파일이 아니에요.');
+      throw const FormatException('Grand Library(툰허브) 서재 백업 파일이 아니에요.');
     }
     return Map<String, dynamic>.from(data);
   }

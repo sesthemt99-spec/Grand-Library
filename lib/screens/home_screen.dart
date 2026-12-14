@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app_info.dart';
 import '../models.dart';
 import '../reader/library_screen.dart';
 import '../store.dart';
@@ -81,8 +82,10 @@ class _HomeScreenState extends State<HomeScreen> {
         };
 
         final appBar = AppBar(
-          title: Text(
-              _destinations[_tab].$3 == '서비스' ? '툰허브' : _destinations[_tab].$3),
+          // 첫 탭(서비스)은 앱 이름 '대도서관 · Grand Library'
+          title: Text(_destinations[_tab].$3 == '서비스'
+              ? appFullName
+              : _destinations[_tab].$3),
           actions: [
             if (_tab == 2 && store.history.isNotEmpty)
               IconButton(
@@ -360,10 +363,11 @@ class _HomeScreenState extends State<HomeScreen> {
           ListTile(
             leading: const Icon(Icons.shield_outlined),
             title: const Text('광고 차단 · 우회 규칙'),
-            subtitle: Text(
-                AdBlockStore.instance.domain(AdBlockConfig.domainKey(site.url)).isDefault
-                    ? '전역 설정 사용 중'
-                    : '이 사이트 규칙 사용 중'),
+            subtitle: Text(AdBlockStore.instance
+                    .domain(AdBlockConfig.domainKey(site.url))
+                    .isDefault
+                ? '전역 설정 사용 중'
+                : '이 사이트 규칙 사용 중'),
             onTap: () => Navigator.pop(ctx, 'adblock'),
           ),
           if (site.custom)

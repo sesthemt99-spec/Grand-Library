@@ -905,132 +905,139 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
 
 /// 글자 크기 · 줄 간격 · 여백 · 배경 · 넘김 방식
 class NovelSettingsSheet extends StatelessWidget {
-  const NovelSettingsSheet({super.key});
+  /// 설정 화면 안에 바로 넣을 때 (스크롤 없이 세로로 펼쳐 보여요)
+  final bool embedded;
+  const NovelSettingsSheet({super.key, this.embedded = false});
 
   @override
   Widget build(BuildContext context) {
     final ns = NovelSettings.instance;
     return ListenableBuilder(
       listenable: ns,
-      builder: (context, _) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          children: [
-            _slider('글자 크기', '${ns.fontSize.round()}', ns.fontSize, 14, 32, 18,
-                (v) => ns.update((s) => s.fontSize = v.roundToDouble()),
-                key: 'novel-font-size'),
-            _slider('줄 간격', ns.lineHeight.toStringAsFixed(1), ns.lineHeight,
-                1.2, 2.4, 12, (v) => ns.update((s) => s.lineHeight = v)),
-            _slider('좌우 여백', '${ns.sidePadding.round()}', ns.sidePadding, 8, 64,
-                14, (v) => ns.update((s) => s.sidePadding = v.roundToDouble())),
-            _slider(
-                '문단 간격',
-                ns.paragraphGap.toStringAsFixed(1),
-                ns.paragraphGap,
-                0,
-                1.5,
-                15,
-                (v) => ns.update((s) => s.paragraphGap = v)),
-            const SizedBox(height: 8),
-            const Text('배경'),
-            const SizedBox(height: 6),
-            Row(children: [
-              for (final t in NovelTheme.values)
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: InkWell(
-                      key: Key('novel-theme-${t.name}'),
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () => ns.update((s) => s.theme = t),
-                      child: Container(
-                        height: 44,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: t.background,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            width: ns.theme == t ? 2.5 : 1,
-                            color: ns.theme == t
-                                ? Theme.of(context).colorScheme.primary
-                                : Colors.grey,
-                          ),
+      builder: (context, _) {
+        final children = <Widget>[
+          _slider('글자 크기', '${ns.fontSize.round()}', ns.fontSize, 14, 32, 18,
+              (v) => ns.update((s) => s.fontSize = v.roundToDouble()),
+              key: 'novel-font-size'),
+          _slider('줄 간격', ns.lineHeight.toStringAsFixed(1), ns.lineHeight, 1.2,
+              2.4, 12, (v) => ns.update((s) => s.lineHeight = v)),
+          _slider('좌우 여백', '${ns.sidePadding.round()}', ns.sidePadding, 8, 64,
+              14, (v) => ns.update((s) => s.sidePadding = v.roundToDouble())),
+          _slider('문단 간격', ns.paragraphGap.toStringAsFixed(1), ns.paragraphGap,
+              0, 1.5, 15, (v) => ns.update((s) => s.paragraphGap = v)),
+          const SizedBox(height: 8),
+          const Text('배경'),
+          const SizedBox(height: 6),
+          Row(children: [
+            for (final t in NovelTheme.values)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: InkWell(
+                    key: Key('novel-theme-${t.name}'),
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => ns.update((s) => s.theme = t),
+                    child: Container(
+                      height: 44,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: t.background,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          width: ns.theme == t ? 2.5 : 1,
+                          color: ns.theme == t
+                              ? Theme.of(context).colorScheme.primary
+                              : Colors.grey,
                         ),
-                        child: Text(t.label, style: TextStyle(color: t.text)),
                       ),
+                      child: Text(t.label, style: TextStyle(color: t.text)),
                     ),
                   ),
                 ),
-            ]),
-            const SizedBox(height: 16),
-            SegmentedButton<NovelFlow>(
-              segments: [
-                for (final f in NovelFlow.values)
-                  ButtonSegment(
-                    value: f,
-                    label: Text(f.label),
-                    icon: Icon(f == NovelFlow.scroll
-                        ? Icons.swap_vert_rounded
-                        : Icons.swap_horiz_rounded),
-                  ),
-              ],
-              selected: {ns.flow},
-              onSelectionChanged: (v) => ns.update((s) => s.flow = v.first),
-            ),
-            const SizedBox(height: 12),
-            const Text('한 번에 넘기기 (좌우 페이지)'),
-            const SizedBox(height: 6),
-            SegmentedButton<int>(
-              key: const Key('novel-pages-per-turn'),
-              segments: const [
+              ),
+          ]),
+          const SizedBox(height: 16),
+          SegmentedButton<NovelFlow>(
+            segments: [
+              for (final f in NovelFlow.values)
                 ButtonSegment(
-                    value: 1,
-                    label: Text('1장'),
-                    icon: Icon(Icons.looks_one_outlined)),
-                ButtonSegment(
-                    value: 2,
-                    label: Text('2장'),
-                    icon: Icon(Icons.looks_two_outlined)),
-              ],
-              selected: {ns.pagesPerTurn},
-              onSelectionChanged: (v) =>
-                  ns.update((s) => s.pagesPerTurn = v.first),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '2장 + 넓은 가로 화면(태블릿 가로 등)이면 양쪽 두 면이 펼쳐져요',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 12),
-            const Text('넘기는 방향'),
-            const SizedBox(height: 6),
-            SegmentedButton<bool>(
-              key: const Key('novel-direction'),
-              segments: const [
-                ButtonSegment(value: false, label: Text('왼→오 (가로쓰기)')),
-                ButtonSegment(value: true, label: Text('오→왼 (세로쓰기)')),
-              ],
-              selected: {ns.rtl},
-              onSelectionChanged: (v) => ns.update((s) => s.rtl = v.first),
-            ),
-            const SizedBox(height: 12),
-            PageEffectPicker(
-              value: ns.pageEffect,
-              onChanged: (e) => ns.update((s) => s.pageEffect = e),
-              hint: ns.flow == NovelFlow.paged ? null : '좌우 페이지 넘김에서 쓰여요',
-            ),
-            const SizedBox(height: 8),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.tune_rounded),
-              title: const Text('눈 보호 · 화면 켜짐'),
-              subtitle: const Text('어둡게 · 따뜻한 색 · 화면 꺼짐 방지'),
-              onTap: () => showQuickAssistSheet(context),
-            ),
-          ],
-        ),
-      ),
+                  value: f,
+                  label: Text(f.label),
+                  icon: Icon(f == NovelFlow.scroll
+                      ? Icons.swap_vert_rounded
+                      : Icons.swap_horiz_rounded),
+                ),
+            ],
+            selected: {ns.flow},
+            onSelectionChanged: (v) => ns.update((s) => s.flow = v.first),
+          ),
+          const SizedBox(height: 12),
+          const Text('한 번에 넘기기 (좌우 페이지)'),
+          const SizedBox(height: 6),
+          SegmentedButton<int>(
+            key: const Key('novel-pages-per-turn'),
+            segments: const [
+              ButtonSegment(
+                  value: 1,
+                  label: Text('1장'),
+                  icon: Icon(Icons.looks_one_outlined)),
+              ButtonSegment(
+                  value: 2,
+                  label: Text('2장'),
+                  icon: Icon(Icons.looks_two_outlined)),
+            ],
+            selected: {ns.pagesPerTurn},
+            onSelectionChanged: (v) =>
+                ns.update((s) => s.pagesPerTurn = v.first),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '2장 + 넓은 가로 화면(태블릿 가로 등)이면 양쪽 두 면이 펼쳐져요',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          const Text('넘기는 방향'),
+          const SizedBox(height: 6),
+          SegmentedButton<bool>(
+            key: const Key('novel-direction'),
+            segments: const [
+              ButtonSegment(value: false, label: Text('왼→오 (가로쓰기)')),
+              ButtonSegment(value: true, label: Text('오→왼 (세로쓰기)')),
+            ],
+            selected: {ns.rtl},
+            onSelectionChanged: (v) => ns.update((s) => s.rtl = v.first),
+          ),
+          const SizedBox(height: 12),
+          PageEffectPicker(
+            value: ns.pageEffect,
+            onChanged: (e) => ns.update((s) => s.pageEffect = e),
+            hint: ns.flow == NovelFlow.paged ? null : '좌우 페이지 넘김에서 쓰여요',
+          ),
+          const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.tune_rounded),
+            title: const Text('눈 보호 · 화면 켜짐'),
+            subtitle: const Text('어둡게 · 따뜻한 색 · 화면 꺼짐 방지'),
+            onTap: () => showQuickAssistSheet(context),
+          ),
+        ];
+        if (embedded) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children),
+          );
+        }
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: children,
+          ),
+        );
+      },
     );
   }
 
@@ -1050,6 +1057,6 @@ class NovelSettingsSheet extends StatelessWidget {
             onChanged: onChanged,
           ),
         ),
-        SizedBox(width: 36, child: Text(value, textAlign: TextAlign.end)),
+        SizedBox(width: 44, child: Text(value, textAlign: TextAlign.end)),
       ]);
 }
