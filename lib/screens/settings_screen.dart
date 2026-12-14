@@ -21,6 +21,7 @@ import '../security/app_lock.dart';
 import '../store.dart';
 import '../web/adblock.dart';
 import '../web/adblock_store.dart';
+import 'about_screen.dart';
 import 'adblock_rules_sheet.dart';
 
 /// 모든 설정을 다섯 갈래로 묶은 화면.
@@ -638,6 +639,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.info_outline),
               title: const Text(appFullName),
               subtitle: Text('버전 $appVersionLabel'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const AboutScreen())),
+            ),
+          ),
+          const _Entry(
+            '제작자 제작 멍때림1호 만든 사람',
+            ListTile(
+              key: Key('settings-author'),
+              leading: Icon(Icons.person_outline),
+              title: Text(appCredit),
+            ),
+          ),
+          _Entry(
+            '패치노트 변경 사항 업데이트 내역 새 기능',
+            ListTile(
+              key: const Key('settings-patch-notes'),
+              leading: const Icon(Icons.new_releases_outlined),
+              title: Text('패치노트 · v${patchNotes.first.version} '
+                  '${patchNotes.first.title}'),
+              // 최근 버전들의 제목을 짧게 (전체는 눌러서)
+              subtitle: Text(
+                [
+                  for (final n in patchNotes.skip(1).take(3))
+                    'v${n.version} ${n.title}'
+                ].join('\n'),
+              ),
+              isThreeLine: true,
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const AboutScreen())),
             ),
           ),
           _Entry(
@@ -649,7 +681,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => showLicensePage(
                   context: context,
                   applicationName: appName,
-                  applicationVersion: appVersionLabel),
+                  applicationVersion: appVersionLabel,
+                  applicationLegalese: appCredit),
             ),
           ),
         ],
