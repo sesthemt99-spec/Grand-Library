@@ -194,14 +194,13 @@ bool shouldAutoRecover({
     loadedOkBefore ||
     crossSite;
 
-/// 복구할 곳: 기록에서 깨진 · 거쳐 가는 주소를 건너뛴 가장 가까운 이전 페이지
-/// (없으면 다음 페이지), 그것도 없으면 마지막 정상 페이지, 마지막으로 서비스 첫 화면.
-/// 깨진 주소가 아직 기록에 들어오기 전이라 지금 기록 위치가 정상 페이지면
-/// 그대로 머물러요(steps: 0). 예전엔 이때 한 칸 더 뒤로 가서 404가 났어요.
+/// 복구할 곳 (한 단계씩): 건너뛰어 여러 칸을 점프하지 않아요.
+/// - 깨진 주소가 아직 기록에 들어오기 전이라 지금 위치가 깨진 주소가 아니면 그대로 머묾(steps: 0)
+/// - 지금 위치가 깨진 주소면 바로 앞 칸(-1)
+/// - 앞 칸이 없으면 마지막 정상 페이지, 그것도 없으면 서비스 첫 화면
 ({int? steps, String? url}) recoveryDestination({
   required List<String> urls,
   required int current,
-  required Set<String> skip,
   required String lastGood,
   required String home,
   String badUrl = '',
@@ -209,22 +208,56 @@ bool shouldAutoRecover({
   final valid = current >= 0 && current < urls.length;
   final here = valid ? historyKey(urls[current]) : '';
   final bad = badUrl.isEmpty ? '' : historyKey(badUrl);
-  if (valid &&
-      bad.isNotEmpty &&
-      here != bad &&
-      !skip.contains(here) &&
-      (Uri.tryParse(urls[current])?.scheme ?? '').startsWith('http')) {
-    return (steps: 0, url: null);
-  }
-  final s = {...skip, if (here.isNotEmpty) here};
-  if (urls.isNotEmpty && valid) {
-    final back = smartHistoryTarget(urls, current, back: true, skip: s);
-    if (back != null) return (steps: back - current, url: null);
-    final fwd = smartHistoryTarget(urls, current, back: false, skip: s);
-    if (fwd != null) return (steps: fwd - current, url: null);
-  }
-  if (lastGood.isNotEmpty && !s.contains(historyKey(lastGood))) {
+  if (valid && bad.isNotEmpty && here != bad) return (steps: 0, url: null);
+  if (valid && current > 0) return (steps: -1, url: null);
+  if (lastGood.isNotEmpty && historyKey(lastGood) != bad) {
     return (steps: null, url: lastGood);
   }
   return (steps: null, url: home);
+}
+
+/// 뒤로 한 칸 간 직후, 사용자 조작 없이 방금 떠난 주소로 곧장 되돌아가려는 이동인지.
+/// (열리자마자 다음 주소로 넘기는 중간 페이지) → 막고 그 자리에 머물러요.
+/// 한 번 더 ‹를 누르면 그 앞으로 한 칸 가요.
+bool isBounceBack({
+  required int msSinceBackIntent,
+  required bool? hasGesture,
+  required String targetUrl,
+  required String leftUrl,
+  int windowMs = 2500,
+}) =>
+    msSinceBackIntent >= 0 &&
+    msSinceBackIntent < windowMs &&
+    hasGesture != true &&
+    leftUrl.isNotEmpty &&
+    historyKey(targetUrl) == historyKey(leftUrl);
+
+/// 페이지 이름: 제목이 있으면 제목, 없으면 '도메인/마지막 경로'
+String pageLabel(String? title, String url) {
+  final t = (title ?? '').trim();
+  if (t.isNotEmpty && t != url && !t.startsWith('http')) return t;
+  final u = Uri.tryParse(url);
+  if (u == null || u.host.isEmpty) return url;
+  final host = u.host.startsWith('www.') ? u.host.substring(4) : u.host;
+  final segs = u.pathSegments.where((s) => s.isNotEmpty).toList();
+  return segs.isEmpty ? host : '$host/${segs.last}'; // pathSegments는 이미 풀린 값
+}
+
+/// '돌아가기' 버튼 이름.
+/// - 회차 화면이라 기록 안의 작품 목록으로 갈 때: 그 목록 페이지 이름
+///   (제목이 없으면 도메인/경로, 그것도 없으면 '목록')
+/// - 뷰어를 닫고 사이트 밖 이전 화면으로 갈 때: 진입한 화면 이름
+///   (서비스 목록 · 북마크 · 최근 기록 · 서재, 또는 외부에서 들어온 경우 그 제목)
+///   이 없을 때만 '이전 화면'
+String returnButtonLabel({
+  String? targetTitle,
+  String? targetUrl,
+  String? previousScreen,
+}) {
+  if (targetUrl != null && targetUrl.isNotEmpty) {
+    final l = pageLabel(targetTitle, targetUrl).trim();
+    return l.isEmpty ? '목록' : l;
+  }
+  final p = (previousScreen ?? '').trim();
+  return p.isEmpty ? '이전 화면' : p;
 }

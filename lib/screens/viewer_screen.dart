@@ -15,6 +15,7 @@ import '../reader/reader_settings.dart';
 import '../reader/tap_zones.dart';
 import '../store.dart';
 import 'adblock_rules_sheet.dart';
+import 'viewer_bar_widgets.dart';
 import '../web/adblock.dart';
 import '../web/adblock_store.dart';
 import '../web/history_nav.dart';
@@ -28,11 +29,15 @@ class ViewerScreen extends StatefulWidget {
   final Site site;
   final String initialUrl;
 
+  /// 뷰어를 연 앱 화면 이름 (예: '서비스 목록', '북마크'). '돌아가기' 버튼 이름에 써요.
+  final String? returnLabel;
+
   const ViewerScreen({
     super.key,
     required this.store,
     required this.site,
     required this.initialUrl,
+    this.returnLabel,
   });
 
   @override
@@ -364,7 +369,6 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final dest = recoveryDestination(
       urls: h?.urls ?? const [],
       current: h?.current ?? -1,
-      skip: _skipKeys,
       lastGood: _lastGoodUrl,
       home: widget.site.url,
       badUrl: badUrl,
@@ -382,7 +386,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(
           duration: const Duration(seconds: 4),
-          content: Text('$why 깨진 주소를 건너뛰고 돌아왔어요.'),
+          content: Text(dest.steps == 0
+              ? '$why 이 페이지에 머물렀어요.'
+              : '$why 바로 앞 페이지로 돌아왔어요.'),
           action: SnackBarAction(
             label: '첫 화면',
             onPressed: () => c.loadUrl(
@@ -799,7 +805,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _canReturnToList = false;
 
   /// 웹뷰 기록 전체와 현재 위치
-  Future<({List<String> urls, int current})?> _history() async {
+  Future<({List<String> urls, List<String?> titles, int current})?>
+      _history() async {
     final c = _c;
     if (c == null) return null;
     try {
@@ -811,6 +818,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
         urls: [
           for (final it in list) (it.url ?? it.originalUrl)?.toString() ?? ''
         ],
+        titles: [for (final it in list) it.title],
         current: cur.clamp(0, list.length - 1),
       );
     } catch (_) {
@@ -818,37 +826,75 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
   }
 
-  Future<int?> _target({required bool back}) async {
-    final h = await _history();
-    if (h == null) return null;
-    final t =
-        smartHistoryTarget(h.urls, h.current, back: back, skip: _skipKeys);
-    return t == null ? null : t - h.current;
-  }
+  /// 방금 뒤로 떠난 주소 (열리자마자 그 주소로 되돌아가는 '튕김' 막기용)
+  String _leftUrl = '';
 
-  /// ‹ 사이트 안 이전 페이지 (겹친 주소 · 거쳐 가는 페이지는 건너뜀)
+  /// ‹ 사이트 안 이전 페이지: 방문 기록 순서대로 딱 한 칸
+  /// (광고 · 특정 주소를 건너뛰며 여러 칸 점프하지 않아요)
   Future<void> _webBack() async {
     final c = _c;
-    if (c == null) return;
+    if (c == null || !await c.canGoBack()) return;
     _backIntentAt = DateTime.now();
-    final steps = await _target(back: true);
-    if (steps != null) {
-      await c.goBackOrForward(steps: steps);
-    } else if (await c.canGoBack()) {
-      await c.goBack(); // 기록 목록을 못 읽은 경우의 대비
-    }
+    _leftUrl = _url;
+    await c.goBack();
   }
 
-  /// › 사이트 안 다음 페이지
+  /// › 사이트 안 다음 페이지: 한 칸
   Future<void> _webForward() async {
     final c = _c;
-    if (c == null) return;
+    if (c == null || !await c.canGoForward()) return;
     _backIntentAt = DateTime.now();
-    final steps = await _target(back: false);
-    if (steps != null) {
-      await c.goBackOrForward(steps: steps);
-    } else if (await c.canGoForward()) {
-      await c.goForward();
+    _leftUrl = _url;
+    await c.goForward();
+  }
+
+  /// 방문 순서 표시 (왼쪽 위): 지금 몇 번째 / 전체
+  int _navIndex = 0, _navTotal = 0;
+  List<String> _navUrls = const [];
+  List<String?> _navTitles = const [];
+
+  /// '돌아가기' 버튼 이름 (작품 목록 페이지 이름 또는 앱의 이전 화면 이름)
+  String _returnLabel = '';
+
+  /// 방문 기록 보기: 순서대로, 누르면 그 페이지로
+  Future<void> _showNavHistory() async {
+    await _refreshNav();
+    if (!mounted || _navUrls.isEmpty) return;
+    final cur = _navIndex - 1;
+    final i = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        builder: (ctx, scroll) => ListView.builder(
+          controller: scroll,
+          itemCount: _navUrls.length,
+          itemBuilder: (_, k) {
+            final idx = _navUrls.length - 1 - k; // 최근 것이 위
+            final bad = _skipKeys.contains(historyKey(_navUrls[idx]));
+            return ListTile(
+              dense: true,
+              selected: idx == cur,
+              leading: Text('${idx + 1}'),
+              title: Text(pageLabel(_navTitles[idx], _navUrls[idx]),
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(
+                  '${idx == cur ? '지금 · ' : ''}${bad ? '깨진/광고 주소 · ' : ''}'
+                  '${Uri.tryParse(_navUrls[idx])?.host ?? ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
+              onTap: () => Navigator.pop(ctx, idx),
+            );
+          },
+        ),
+      ),
+    );
+    if (i != null && i != cur) {
+      _backIntentAt = DateTime.now();
+      _leftUrl = _url;
+      await _c?.goBackOrForward(steps: i - cur);
     }
   }
 
@@ -876,26 +922,30 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final c = _c;
     if (c == null) return;
     final h = await _history();
-    bool b, f, list = false;
+    final b = await c.canGoBack();
+    final f = await c.canGoForward();
+    int? listIdx;
     if (h != null) {
-      list = listReturnTarget(h.urls, h.current,
-              accept: (u) => isResumableUrl(widget.site.url, u),
-              skip: _skipKeys,
-              rules: store.rulesFor(widget.site.id)) !=
-          null;
-      b = smartHistoryTarget(h.urls, h.current, back: true, skip: _skipKeys) !=
-          null;
-      f = smartHistoryTarget(h.urls, h.current, back: false, skip: _skipKeys) !=
-          null;
-    } else {
-      b = await c.canGoBack();
-      f = await c.canGoForward();
+      listIdx = listReturnTarget(h.urls, h.current,
+          accept: (u) => isResumableUrl(widget.site.url, u),
+          skip: _skipKeys,
+          rules: store.rulesFor(widget.site.id));
     }
+    final label = returnButtonLabel(
+      targetTitle: listIdx == null ? null : h!.titles[listIdx],
+      targetUrl: listIdx == null ? null : h!.urls[listIdx],
+      previousScreen: widget.returnLabel,
+    );
     if (mounted) {
       setState(() {
         _canBack = b;
         _canFwd = f;
-        _canReturnToList = list;
+        _canReturnToList = listIdx != null;
+        _returnLabel = label;
+        _navIndex = h == null ? 0 : h.current + 1;
+        _navTotal = h?.urls.length ?? 0;
+        _navUrls = h?.urls ?? const [];
+        _navTitles = h?.titles ?? const [];
       });
     }
   }
@@ -912,7 +962,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final action = webBackAction(
       closeOnBack: _closeOnBack,
       immersive: _immersive,
-      canGoBack: c != null && await _target(back: true) != null,
+      canGoBack: c != null && await c.canGoBack(),
     );
     switch (action) {
       case WebBackAction.exitImmersive:
@@ -949,6 +999,21 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final since = _loadStoppedAt == null
         ? -1
         : DateTime.now().difference(_loadStoppedAt!).inMilliseconds;
+    // 한 칸 뒤로 간 직후, 열리자마자 방금 떠난 주소로 튕겨 보내는 중간 페이지면
+    // 그 이동만 막고 머물러요 (되돌이 반복 방지). ‹를 한 번 더 누르면 그 앞으로.
+    if (action.isForMainFrame &&
+        isBounceBack(
+          msSinceBackIntent: _msSinceBackIntent,
+          hasGesture: action.hasGesture,
+          targetUrl: uri.toString(),
+          leftUrl: _leftUrl,
+        )) {
+      _leftUrl = '';
+      _log('뒤로 간 페이지가 다시 앞으로 튕기는 것을 막음: ${uri.host}');
+      _toast('이 페이지는 열리자마자 다음 페이지로 넘어가요. '
+          '‹를 한 번 더 누르면 그 앞 페이지로 가요.');
+      return NavigationActionPolicy.CANCEL;
+    }
     // 광고 차단: 광고 주소 이동, 저절로 열리는 앱 링크, (강화) 광고성 리다이렉트
     if (action.isForMainFrame &&
         historyKey(uri.toString()) != _allowOnceKey) {
@@ -1091,9 +1156,31 @@ class _ViewerScreenState extends State<ViewerScreen> {
       store.forgetLastUrl(widget.site.id);
     }
     store.removeHistoryUrl(url);
-    // 뒤로가기 직후 · 광고/중간 주소 · 다른 사이트 · 전에 열렸던 일회용 주소면 자동 복구
+    // 뒤로/앞으로 한 칸 간 결과라면 자동으로 더 움직이지 않고 알려만 줘요
+    // (방문 순서대로 한 칸씩: 여러 칸 점프하지 않음)
+    final fromStep =
+        _msSinceBackIntent >= 0 && _msSinceBackIntent < 8000;
+    if (fromStep) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          duration: const Duration(seconds: 6),
+          content: Text('이 기록은 더 이상 열리지 않아요 ($code). '
+              '광고나 중간 주소였을 수 있어요.'),
+          action: SnackBarAction(
+            label: _canBack ? '한 칸 더 뒤로' : '첫 화면',
+            onPressed: _canBack
+                ? _webBack
+                : () => c.loadUrl(
+                    urlRequest: URLRequest(url: WebUri(widget.site.url))),
+          ),
+        ));
+      return;
+    }
+    // 광고/중간 주소 · 다른 사이트 · 전에 열렸던 일회용 주소면 바로 앞 페이지로 복구
     if (shouldAutoRecover(
-      msSinceBackIntent: _msSinceBackIntent,
+      msSinceBackIntent: -1,
       knownBad: knownBad,
       loadedOkBefore: _okKeys.contains(key),
       crossSite: !sameSite(widget.site.url, url),
@@ -1147,9 +1234,30 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final blockedByUs = err.description.contains('BLOCKED_BY_CLIENT') ||
         blockReason(s, _policyFor(_lastGoodUrl.isEmpty ? s : _lastGoodUrl)) !=
             null;
+    final fromStep = _msSinceBackIntent >= 0 && _msSinceBackIntent < 8000;
+    if (fromStep) {
+      // 한 칸 이동한 결과면 더 움직이지 않고 알려만 줘요
+      _bad.add(historyKey(s));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text(blockedByUs
+              ? '이 기록은 막힌 광고 주소예요.'
+              : '이 기록은 열 수 없어요: ${err.description}'),
+          action: SnackBarAction(
+            label: _canBack ? '한 칸 더 뒤로' : '첫 화면',
+            onPressed: _canBack
+                ? _webBack
+                : () => c.loadUrl(
+                    urlRequest: URLRequest(url: WebUri(widget.site.url))),
+          ),
+        ));
+      return;
+    }
     if (blockedByUs ||
         shouldAutoRecover(
-          msSinceBackIntent: _msSinceBackIntent,
+          msSinceBackIntent: -1,
           knownBad: _skipKeys.contains(historyKey(s)),
           loadedOkBefore: false,
           crossSite: false,
@@ -1181,6 +1289,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
         _toggleDesktop();
       case 'auto':
         _toggleAutoScroll();
+      case 'reload':
+        await _c?.reload();
       case 'bypass':
         _bypassKey = _bypassOnce ? null : historyKey(_url);
         _appliedSig = null;
@@ -1213,16 +1323,24 @@ class _ViewerScreenState extends State<ViewerScreen> {
   PreferredSizeWidget _appBar() {
     final bookmarked = store.isBookmarked(_url);
     final host = Uri.tryParse(_url)?.host ?? '';
+    final width = MediaQuery.sizeOf(context).width;
+    final narrow = width < 420; // 폰 세로: 새로고침은 ⋮ 메뉴로
+    final wide = width >= 700; // 태블릿 가로 등: 돌아가기 버튼에 이름 글자도 (제목 자리 확보)
+    // 기록을 아직 못 읽었을 때도 같은 규칙(진입 화면 이름 → '이전 화면')
+    final label = _returnLabel.isEmpty
+        ? returnButtonLabel(previousScreen: widget.returnLabel)
+        : _returnLabel;
     return AppBar(
-      // 앱의 '뒤로' = 목록으로 돌아가기 (사이트 안 이동은 오른쪽 ‹ › 버튼)
-      leading: IconButton(
-        tooltip: _canReturnToList ? '작품 목록으로 돌아가기' : '목록으로 돌아가기 (서비스 화면 나가기)',
-        icon: _canReturnToList
-            ? const Icon(Icons.format_list_bulleted)
-            : const BackButtonIcon(),
-        onPressed: _backToList,
+      // 왼쪽 위: 방문 순서 (지금 몇 번째 / 전체). 누르면 방문 기록
+      leadingWidth: 76,
+      leading: Center(
+        child: NavPositionBadge(
+          current: _navIndex,
+          total: _navTotal,
+          onTap: _showNavHistory,
+        ),
       ),
-      titleSpacing: 0,
+      titleSpacing: 4,
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -1250,11 +1368,20 @@ class _ViewerScreenState extends State<ViewerScreen> {
           icon: const Icon(Icons.chevron_right),
           onPressed: _canFwd ? _webForward : null,
         ),
-        IconButton(
-          tooltip: '새로고침',
-          icon: const Icon(Icons.refresh),
-          onPressed: () => _c?.reload(),
+        // 돌아가기: 회차면 기록 안의 작품 목록으로, 아니면 뷰어를 닫고 앱의 이전 화면으로.
+        // 이름은 그 목적지(목록 페이지 제목 · 이전 화면 이름)
+        ReturnButton(
+          label: label,
+          toList: _canReturnToList,
+          showText: wide,
+          onPressed: _backToList,
         ),
+        if (!narrow)
+          IconButton(
+            tooltip: '새로고침',
+            icon: const Icon(Icons.refresh),
+            onPressed: () => _c?.reload(),
+          ),
         IconButton(
           tooltip: bookmarked ? '책갈피 해제' : '책갈피',
           icon: Icon(bookmarked ? Icons.star : Icons.star_border),
@@ -1264,6 +1391,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
         PopupMenuButton<String>(
           onSelected: _menu,
           itemBuilder: (_) => [
+            if (narrow) const PopupMenuItem(value: 'reload', child: Text('새로고침')),
             if (_isMobile)
               CheckedPopupMenuItem(
                 value: 'desktop',
