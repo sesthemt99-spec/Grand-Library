@@ -191,6 +191,7 @@ class PageTurnTransition extends StatelessWidget {
           effect: effect,
           delta: d,
           reverse: reverse,
+          width: width,
           child: Transform.translate(offset: back, child: child),
         );
       },
@@ -205,6 +206,7 @@ Widget pageTurnFrame({
   required double delta,
   required bool reverse,
   required Widget child,
+  double width = 0,
 }) {
   final a = delta.abs().clamp(0.0, 1.0);
   switch (effect) {
@@ -221,7 +223,8 @@ Widget pageTurnFrame({
       return Transform(
         alignment: reverse ? Alignment.centerRight : Alignment.centerLeft,
         transform: Matrix4.identity()
-          ..setEntry(3, 2, 0.0012) // 원근
+          // 원근: 쪽 너비에 맞춰 (넓은 화면에서 일어선 쪽이 화면 밖으로 커지지 않게)
+          ..setEntry(3, 2, width > 0 ? 0.3 / width : 0.0005)
           ..rotateY(angle),
         child: Stack(fit: StackFit.passthrough, children: [
           child,

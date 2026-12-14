@@ -163,7 +163,7 @@ class SettingsScreen extends StatelessWidget {
                 subtitle: Text('${n.fontSize.round()}pt · 줄 간격 '
                     '${n.lineHeight.toStringAsFixed(1)} · ${n.theme.label} · '
                     '${n.flow.label} · ${n.pagesPerTurn}장씩 · '
-                    '${n.pageEffect.label}'),
+                    '${n.pageEffect.label}${n.rtl ? ' · 오→왼' : ''}'),
                 onTap: () => showModalBottomSheet(
                   context: context,
                   isScrollControlled: true,
@@ -180,7 +180,8 @@ class SettingsScreen extends StatelessWidget {
               secondary: const Icon(Icons.looks_two_outlined),
               title: const Text('2장씩 넘기기'),
               subtitle: const Text('좌우 페이지 모드에서 탭 · 키 · 휠 · 밀기 한 번에 2쪽 '
-                  '(끝 · 처음에선 거기서 멈춤, 리더에서 W)'),
+                  '(끝 · 처음에선 거기서 멈춤, 리더에서 W). '
+                  '태블릿 가로처럼 넓은 화면이면 양쪽 두 면이 펼쳐져요'),
               value: NovelSettings.instance.twoPageTurn,
               onChanged: (v) => NovelSettings.instance
                   .update((s) => s.pagesPerTurn = v ? 2 : 1),
