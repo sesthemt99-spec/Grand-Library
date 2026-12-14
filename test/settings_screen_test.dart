@@ -151,7 +151,7 @@ void main() {
 
   testWidgets('앱 정보: Grand Library 이름 · 버전', (t) async {
     await open(t);
-    await t.enterText(find.byKey(const Key('settings-search')), '버전');
+    await t.enterText(find.byKey(const Key('settings-search')), '앱 버전');
     await t.pumpAndSettle();
     expect(find.text('대도서관 · Grand Library'), findsOneWidget);
     expect(find.text('버전 $appVersionLabel'), findsOneWidget);
