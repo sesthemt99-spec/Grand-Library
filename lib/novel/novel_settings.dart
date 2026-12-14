@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../reader/page_turn.dart';
+
 /// 소설 배경 테마
 enum NovelTheme {
   light('기본', Color(0xFFFFFFFF), Color(0xFF1F1F1F)),
@@ -54,6 +56,14 @@ class NovelSettings extends ChangeNotifier {
   double paragraphGap = 0.6; // 문단 사이 (글자 크기 배수) 0 ~ 1.5
   NovelTheme theme = NovelTheme.light;
   NovelFlow flow = NovelFlow.scroll;
+  PageTurnEffect pageEffect = PageTurnEffect.slide; // 좌우 페이지 모드 넘김 효과
+
+  /// 좌우 페이지 모드에서 한 번에 넘기는 쪽 수 (1 또는 2)
+  int pagesPerTurn = 1;
+  bool get twoPageTurn => pagesPerTurn == 2;
+
+  /// 오른쪽 → 왼쪽으로 넘기는 책 (세로쓰기 · 일본 소설처럼). 펼침에선 오른쪽 면이 먼저.
+  bool rtl = false;
 
   Future<void> load() async {
     _p = await SharedPreferences.getInstance();
@@ -65,6 +75,9 @@ class NovelSettings extends ChangeNotifier {
         (_p.getInt('novel.theme') ?? 0).clamp(0, NovelTheme.values.length - 1)];
     flow = NovelFlow.values[
         (_p.getInt('novel.flow') ?? 0).clamp(0, NovelFlow.values.length - 1)];
+    pageEffect = PageTurnEffect.parse(_p.getString('novel.pageEffect'));
+    pagesPerTurn = (_p.getInt('novel.pagesPerTurn') ?? 1) == 2 ? 2 : 1;
+    rtl = _p.getBool('novel.rtl') ?? false;
   }
 
   void update(void Function(NovelSettings s) change) {
@@ -79,6 +92,10 @@ class NovelSettings extends ChangeNotifier {
     _p.setDouble('novel.paragraphGap', paragraphGap);
     _p.setInt('novel.theme', theme.index);
     _p.setInt('novel.flow', flow.index);
+    pagesPerTurn = pagesPerTurn == 2 ? 2 : 1;
+    _p.setString('novel.pageEffect', pageEffect.name);
+    _p.setInt('novel.pagesPerTurn', pagesPerTurn);
+    _p.setBool('novel.rtl', rtl);
     notifyListeners();
   }
 
@@ -96,3 +113,18 @@ class NovelSettings extends ChangeNotifier {
   void savePosition(String key, NovelPosition pos) =>
       _p.setString('novel.pos.$key', pos.toString());
 }
+
+/// 펼침(양쪽 두 면)으로 보일 만큼 넓은 화면인지: 좌우 페이지 + 2장씩 넘기기이고,
+/// 가로가 세로보다 길며 [minWidth] 이상 (태블릿 가로 · PC 창). 아니면 한 쪽씩.
+const double novelSpreadMinWidth = 700;
+
+bool useNovelSpread({
+  required NovelFlow flow,
+  required bool twoPage,
+  required double width,
+  required double height,
+}) =>
+    flow == NovelFlow.paged &&
+    twoPage &&
+    width > height &&
+    width >= novelSpreadMinWidth;

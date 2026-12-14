@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../assist/assist_overlay.dart';
+import '../reader/page_turn.dart';
 import '../reader/reader_settings.dart';
 import '../reader/tap_zones.dart';
+import 'book_spread.dart';
 import 'novel_book.dart';
 import 'novel_settings.dart';
 import 'paginate.dart';
@@ -26,7 +29,7 @@ abstract class NovelChapterSource {
 /// - 터치존(설정 > 터치존을 그대로 사용), 키보드 · 마우스, 북마크, 눈 보호 필터, 화면 켜짐 유지
 /// - 키보드: ←/→ 쪽(스크롤 모드는 한 화면), ↑/↓ 조금, Space/PgDn · Shift+Space/PgUp 한 화면,
 ///   Home/End 화의 처음/끝, [ / ] 또는 P/N 이전/다음 화, +/− 글자 크기,
-///   C 목차, B 북마크, V 넘김 방식, T 배경 테마, M 메뉴, Esc 닫기
+///   C 목차, B 북마크, V 넘김 방식, E 넘김 효과, W 1장/2장씩 넘기기, T 배경 테마, M 메뉴, Esc 닫기
 class NovelReaderScreen extends StatefulWidget {
   final NovelBook book;
 
@@ -71,6 +74,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
 
   // 페이지 모드
   PageController? _pager;
+  PageTurner? _turner;
   List<List<PageSegment>> _pages = const [];
   String _pagesKey = '';
   int page = 0;
@@ -201,10 +205,71 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
     }
   }
 
+  /// 좌우 페이지: 넘김 효과(설정)로 [to]쪽까지. [page]는 바로 목표로 바꿔 두므로
+  /// 애니메이션 중에 또 눌러도 한 칸씩 정확히 더 가요.
+  void _turnTo(int to) {
+    final t = _turner;
+    if (t == null || _pages.isEmpty) return;
+    // 펼침이면 그 쪽이 든 펼침의 첫 쪽으로 (PageView는 펼침 단위)
+    final unit = _unitOf(to.clamp(0, _pages.length - 1));
+    to = _firstOf(unit);
+    if (to == page && !t.busy) return;
+    setState(() => page = to);
+    t.go(unit, effectFor(context, ns.pageEffect), count: _unitCount);
+    _report();
+  }
+
+  // ---------- 펼침 (양쪽 두 면) ----------
+  /// 지금 양쪽 펼침으로 보이는지 (2장씩 + 넓은 가로 화면, 마지막 화면 크기 기준)
+  bool _spread = false;
+  bool get spread => _spread;
+  bool get _rtl => ns.rtl;
+
+  /// PageView 한 칸 = 펼침이면 2쪽, 아니면 1쪽
+  int get _unitCount => _spread ? (_pages.length + 1) ~/ 2 : _pages.length;
+  int _unitOf(int p) => _spread ? p ~/ 2 : p;
+  int _firstOf(int unit) => _spread ? unit * 2 : unit;
+
+  /// 한 번에 넘길 쪽 수 (설정: 1장 / 2장)
+  int get _step => ns.twoPageTurn ? 2 : 1;
+
+  /// 손가락으로 밀어 넘긴 경우: PageView는 한 쪽만 움직이므로,
+  /// 2장씩 넘기기면 멈춘 뒤 같은 방향으로 한 쪽 더 (넘김 효과로) 이어 가요.
+  int? _dragFrom;
+  void _twoPageDrag(ScrollNotification n) {
+    if (_spread) return; // 펼침은 한 번 밀면 이미 두 쪽(한 펼침)
+    if (n is ScrollStartNotification && n.dragDetails != null) {
+      _dragFrom = page;
+      return;
+    }
+    if (n is! ScrollEndNotification || _dragFrom == null) return;
+    final from = _dragFrom!;
+    _dragFrom = null;
+    final pager = _pager;
+    if (!ns.twoPageTurn || pager == null || !pager.hasClients) return;
+    final landed = (pager.page ?? from.toDouble()).round();
+    final dir = landed - from;
+    if (dir.abs() != 1) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !(_turner?.busy ?? true)) _turnTo(landed + dir);
+    });
+  }
+
   void next() {
+    if (_paged && _spread) {
+      // 펼침: 한 번에 한 펼침(2쪽). 마지막 펼침(1장만 남은 경우 포함)에서 한 번 더 = 다음 화
+      final unit = _unitOf(page);
+      if (unit < _unitCount - 1) {
+        _turnTo(_firstOf(unit + 1));
+      } else {
+        goChapter(chapter + 1);
+      }
+      return;
+    }
     if (_paged) {
+      // 2장씩: 남은 쪽이 1장뿐이면 마지막 쪽에서 멈추고, 그다음 넘김에 다음 화로
       if (page < _pages.length - 1) {
-        _pager?.jumpToPage(page + 1);
+        _turnTo(page + _step);
       } else {
         goChapter(chapter + 1);
       }
@@ -214,9 +279,20 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
   }
 
   void prev() {
+    if (_paged && _spread) {
+      final unit = _unitOf(page);
+      if (unit > 0) {
+        _turnTo(_firstOf(unit - 1));
+      } else if (chapter > 0) {
+        goChapter(chapter - 1, offset: 1); // 앞 화의 마지막 펼침
+      } else {
+        goChapter(-1);
+      }
+      return;
+    }
     if (_paged) {
       if (page > 0) {
-        _pager?.jumpToPage(page - 1);
+        _turnTo(page - _step); // 첫 쪽보다 앞으로는 안 가요 (_turnTo가 범위 안으로)
       } else if (chapter > 0) {
         goChapter(chapter - 1, offset: 1);
       } else {
@@ -258,7 +334,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
 
   void _edge(bool end) {
     if (_paged) {
-      _pager?.jumpToPage(end ? _pages.length - 1 : 0);
+      _turnTo(end ? _pages.length - 1 : 0);
     } else if (_scroll.hasClients) {
       _scroll.jumpTo(end ? _scroll.position.maxScrollExtent : 0);
     }
@@ -278,6 +354,20 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
   void _cycleTheme() => ns.update((s) => s.theme =
       NovelTheme.values[(s.theme.index + 1) % NovelTheme.values.length]);
 
+  /// E: 넘김 효과 차례로 바꾸기 (좌우 페이지 모드에서 보여요)
+  void _cycleEffect() {
+    final next = PageTurnEffect
+        .values[(ns.pageEffect.index + 1) % PageTurnEffect.values.length];
+    ns.update((s) => s.pageEffect = next);
+    _toast('넘김 효과: ${next.label}');
+  }
+
+  /// W: 1장 ↔ 2장씩 넘기기
+  void _togglePagesPerTurn() {
+    ns.update((s) => s.pagesPerTurn = s.twoPageTurn ? 1 : 2);
+    _toast(ns.twoPageTurn ? '2장씩 넘겨요.' : '1장씩 넘겨요.');
+  }
+
   void _toggleFlow() => ns.update((s) =>
       s.flow = s.flow == NovelFlow.paged ? NovelFlow.scroll : NovelFlow.paged);
 
@@ -295,7 +385,9 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
     if (!rs.tapZones) return _toggleMenu();
     final zone = tapZoneAt(
         d.localPosition.dx / size.width, d.localPosition.dy / size.height);
-    switch (tapActionFor(rs.tapZoneActions, zone)) {
+    // 오→왼 책은 왼쪽 칸이 다음 (설정 > 터치존 '오→왼에서 좌우 바꾸기'를 따름)
+    switch (tapActionFor(rs.tapZoneActions, zone,
+        rtl: _rtl && _paged, swapForRtl: rs.swapZonesForRtl)) {
       case TapAction.none:
         return;
       case TapAction.nextPage:
@@ -311,7 +403,8 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
     }
   }
 
-  DateTime _lastWheel = DateTime.fromMillisecondsSinceEpoch(0);
+  /// 마지막으로 쪽을 넘긴 휠 이벤트 시각 (이벤트 자체 시각이라 기기 · 테스트 모두 정확)
+  Duration? _lastWheel;
 
   void _onPointerSignal(PointerSignalEvent e) {
     if (e is! PointerScrollEvent || e.scrollDelta.dy == 0) return;
@@ -321,8 +414,13 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
       return;
     }
     if (_paged && rs.wheelTurnsPages) {
-      final now = DateTime.now();
-      if (now.difference(_lastWheel).inMilliseconds < 250) return;
+      final now = e.timeStamp;
+      final last = _lastWheel;
+      if (last != null &&
+          now >= last &&
+          now - last < const Duration(milliseconds: 140)) {
+        return;
+      }
       _lastWheel = now;
       dy > 0 ? next() : prev();
     }
@@ -422,12 +520,78 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
   static const _pageTop = 28.0;
   static const _pageBottom = 40.0;
 
+  /// 한 쪽(쪽 번호 [i])의 글. [padding] 안에 그려요.
+  Widget _pageText(int i, EdgeInsets padding) {
+    final style = ns.textStyle();
+    final gap = ns.fontSize * ns.paragraphGap;
+    return ClipRect(
+      child: Padding(
+        padding: padding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (k, seg) in _pages[i].indexed)
+              if (seg.isTitle)
+                Padding(
+                  padding: EdgeInsets.only(bottom: ns.fontSize * 1.2),
+                  child: Text(seg.text, style: _titleStyle),
+                )
+              else
+                Padding(
+                  padding:
+                      EdgeInsets.only(top: k == 0 || seg.continued ? 0 : gap),
+                  child: Text(seg.text, style: style),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 펼침의 안쪽(제본선 쪽) 여백
+  double get _gutter => math.max(28.0, ns.sidePadding);
+
+  /// 펼침 [unit]의 화면 왼쪽/오른쪽 면 (종이 · 제본선 그림자 · 글)
+  Widget _spreadHalf(int unit, bool left, double top) {
+    final pages = spreadPages(unit, _pages.length, rtl: _rtl);
+    final i = left ? pages.left : pages.right;
+    final pad = EdgeInsets.fromLTRB(left ? ns.sidePadding : _gutter / 2, top,
+        left ? _gutter / 2 : ns.sidePadding, _pageBottom);
+    return SpreadPaper(
+      key: ValueKey('spread-$unit-${left ? 'L' : 'R'}'),
+      left: left,
+      paper: ns.theme.background,
+      child: i == null ? null : _pageText(i, pad),
+    );
+  }
+
+  Widget _spreadView(int unit, double top) => Row(children: [
+        Expanded(child: _spreadHalf(unit, true, top)),
+        Expanded(child: _spreadHalf(unit, false, top)),
+      ]);
+
+  /// 쪽 번호 표시: 한 쪽 '3 / 20', 펼침 '3-4 / 20'
+  String get pageLabel {
+    final n = _pages.length;
+    if (!_spread) return '${page + 1} / $n';
+    final a = _firstOf(_unitOf(page));
+    return a + 1 < n ? '${a + 1}-${a + 2} / $n' : '${a + 1} / $n';
+  }
+
   Widget _pagedView(BoxConstraints c) {
     final top = MediaQuery.paddingOf(context).top + _pageTop;
-    final w = c.maxWidth - ns.sidePadding * 2;
+    _spread = useNovelSpread(
+        flow: ns.flow,
+        twoPage: ns.twoPageTurn,
+        width: c.maxWidth,
+        height: c.maxHeight);
+    // 펼침이면 한 면의 글 폭 = 화면 반 − 바깥 여백 − 제본선 쪽 여백 반
+    final w = _spread
+        ? c.maxWidth / 2 - ns.sidePadding - _gutter / 2
+        : c.maxWidth - ns.sidePadding * 2;
     final h = c.maxHeight - top - _pageBottom;
     final scaler = MediaQuery.textScalerOf(context);
-    final key = '${book.path}|$chapter|${w.round()}|${h.round()}|'
+    final key = '${book.path}|$chapter|${w.round()}|${h.round()}|$_spread|'
         '${ns.fontSize}|${ns.lineHeight}|${ns.paragraphGap}|${scaler.scale(10)}';
     if (key != _pagesKey) {
       final keep = _pendingOffset ?? (_pages.isEmpty ? 0.0 : offset);
@@ -444,43 +608,61 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
         titleStyle: _titleStyle,
         textScaler: scaler,
       );
-      page = _pages.length <= 1 ? 0 : (keep * (_pages.length - 1)).round();
+      final p = _pages.length <= 1 ? 0 : (keep * (_pages.length - 1)).round();
+      page = _firstOf(_unitOf(p)); // 펼침이면 그 쪽이 든 펼침의 첫 쪽
       _pager?.dispose();
-      _pager = PageController(initialPage: page);
+      _pager = PageController(initialPage: _unitOf(page));
+      _turner = PageTurner(_pager!);
     }
-    final style = ns.textStyle();
-    final gap = ns.fontSize * ns.paragraphGap;
+    final effect = ns.pageEffect;
+    // 펼침 + 책장 넘기기: 가운데 제본선을 축으로 한 장만 넘어가는 장면을 깔고,
+    // PageView는 투명하게 두어 손가락 · 애니메이션 위치만 줘요.
+    final bookScene = _spread && effect == PageTurnEffect.flip;
     return Stack(children: [
-      PageView.builder(
-        key: ValueKey(_pagesKey),
-        controller: _pager,
-        itemCount: _pages.length,
-        onPageChanged: (i) {
-          setState(() => page = i);
-          _report();
-        },
-        itemBuilder: (_, i) => ClipRect(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-                ns.sidePadding, top, ns.sidePadding, _pageBottom),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (k, seg) in _pages[i].indexed)
-                  if (seg.isTitle)
-                    Padding(
-                      padding: EdgeInsets.only(bottom: ns.fontSize * 1.2),
-                      child: Text(seg.text, style: _titleStyle),
-                    )
-                  else
-                    Padding(
-                      padding: EdgeInsets.only(
-                          top: k == 0 || seg.continued ? 0 : gap),
-                      child: Text(seg.text, style: style),
-                    ),
-              ],
-            ),
+      if (bookScene)
+        Positioned.fill(
+          child: BookFlipScene(
+            key: ValueKey('book-$_pagesKey'),
+            pager: _pager!,
+            unitCount: _unitCount,
+            rtl: _rtl,
+            half: (u, left) => _spreadHalf(u, left, top),
           ),
+        ),
+      NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          _turner?.handleScroll(n);
+          _twoPageDrag(n);
+          return false;
+        },
+        child: PageView.builder(
+          key: ValueKey(_pagesKey),
+          controller: _pager,
+          // 오→왼 책: 다음 쪽이 왼쪽에서 와요 (밀기 방향도 책과 같게)
+          reverse: _rtl,
+          itemCount: _unitCount,
+          onPageChanged: (i) {
+            // 버튼 · 키 · 탭으로 넘기는 중이면 중간 쪽은 무시 (page는 이미 목표)
+            if (_turner?.busy ?? false) return;
+            setState(() => page = _firstOf(i));
+            _report();
+          },
+          itemBuilder: (_, i) {
+            if (bookScene) return const SizedBox.expand();
+            return PageTurnTransition(
+              pager: _pager!,
+              index: i,
+              effect: effect,
+              reverse: _rtl,
+              paper: ns.theme.background,
+              child: _spread
+                  ? _spreadView(i, top)
+                  : _pageText(
+                      i,
+                      EdgeInsets.fromLTRB(
+                          ns.sidePadding, top, ns.sidePadding, _pageBottom)),
+            );
+          },
         ),
       ),
       Positioned(
@@ -489,7 +671,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
         bottom: 12,
         child: IgnorePointer(
           child: Text(
-            '${page + 1} / ${_pages.length}',
+            pageLabel,
             key: const Key('novel-page-number'),
             textAlign: TextAlign.center,
             style: TextStyle(
@@ -641,8 +823,11 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
     return KeepScreenOn(
       child: CallbackShortcuts(
         bindings: {
-          const SingleActivator(LogicalKeyboardKey.arrowRight): next,
-          const SingleActivator(LogicalKeyboardKey.arrowLeft): prev,
+          // ←/→: 화면에서 그쪽 방향 (오→왼 책이면 ←가 다음)
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              _rtl && _paged ? prev() : next(),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              _rtl && _paged ? next() : prev(),
           const SingleActivator(LogicalKeyboardKey.arrowDown): () => _nudge(1),
           const SingleActivator(LogicalKeyboardKey.arrowUp): () => _nudge(-1),
           const SingleActivator(LogicalKeyboardKey.pageDown): () => _screen(1),
@@ -667,6 +852,8 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
           const SingleActivator(LogicalKeyboardKey.keyB): _toggleBookmark,
           const SingleActivator(LogicalKeyboardKey.keyV): _toggleFlow,
           const SingleActivator(LogicalKeyboardKey.keyT): _cycleTheme,
+          const SingleActivator(LogicalKeyboardKey.keyE): _cycleEffect,
+          const SingleActivator(LogicalKeyboardKey.keyW): _togglePagesPerTurn,
           const SingleActivator(LogicalKeyboardKey.keyM): _toggleMenu,
           const SingleActivator(LogicalKeyboardKey.escape): () =>
               Navigator.of(context).maybePop(),
@@ -783,6 +970,48 @@ class NovelSettingsSheet extends StatelessWidget {
               ],
               selected: {ns.flow},
               onSelectionChanged: (v) => ns.update((s) => s.flow = v.first),
+            ),
+            const SizedBox(height: 12),
+            const Text('한 번에 넘기기 (좌우 페이지)'),
+            const SizedBox(height: 6),
+            SegmentedButton<int>(
+              key: const Key('novel-pages-per-turn'),
+              segments: const [
+                ButtonSegment(
+                    value: 1,
+                    label: Text('1장'),
+                    icon: Icon(Icons.looks_one_outlined)),
+                ButtonSegment(
+                    value: 2,
+                    label: Text('2장'),
+                    icon: Icon(Icons.looks_two_outlined)),
+              ],
+              selected: {ns.pagesPerTurn},
+              onSelectionChanged: (v) =>
+                  ns.update((s) => s.pagesPerTurn = v.first),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '2장 + 넓은 가로 화면(태블릿 가로 등)이면 양쪽 두 면이 펼쳐져요',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            const Text('넘기는 방향'),
+            const SizedBox(height: 6),
+            SegmentedButton<bool>(
+              key: const Key('novel-direction'),
+              segments: const [
+                ButtonSegment(value: false, label: Text('왼→오 (가로쓰기)')),
+                ButtonSegment(value: true, label: Text('오→왼 (세로쓰기)')),
+              ],
+              selected: {ns.rtl},
+              onSelectionChanged: (v) => ns.update((s) => s.rtl = v.first),
+            ),
+            const SizedBox(height: 12),
+            PageEffectPicker(
+              value: ns.pageEffect,
+              onChanged: (e) => ns.update((s) => s.pageEffect = e),
+              hint: ns.flow == NovelFlow.paged ? null : '좌우 페이지 넘김에서 쓰여요',
             ),
             const SizedBox(height: 8),
             ListTile(

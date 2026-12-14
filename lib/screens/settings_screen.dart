@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../novel/novel_reader_screen.dart';
 import '../novel/novel_settings.dart';
 import '../reader/library_store.dart';
+import '../reader/page_turn.dart';
 
 import '../reader/reader_settings.dart';
 import '../reader/spread.dart';
@@ -109,6 +110,15 @@ class SettingsScreen extends StatelessWidget {
               onSelectionChanged: (v) => s.update((s) => s.mode = v.first),
             ),
           ),
+          Padding(
+            key: const Key('settings-image-page-effect'),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: PageEffectPicker(
+              value: s.pageEffect,
+              onChanged: (e) => s.update((s) => s.pageEffect = e),
+              hint: '페이지 모드 · 2쪽 보기 (키보드 E로 바꾸기)',
+            ),
+          ),
           SwitchListTile(
             secondary: const Icon(Icons.swap_horiz),
             title: const Text('오른쪽에서 왼쪽으로 넘기기'),
@@ -152,7 +162,8 @@ class SettingsScreen extends StatelessWidget {
                 title: const Text('글자 · 줄 간격 · 여백 · 배경 · 넘김 방식'),
                 subtitle: Text('${n.fontSize.round()}pt · 줄 간격 '
                     '${n.lineHeight.toStringAsFixed(1)} · ${n.theme.label} · '
-                    '${n.flow.label}'),
+                    '${n.flow.label} · ${n.pagesPerTurn}장씩 · '
+                    '${n.pageEffect.label}${n.rtl ? ' · 오→왼' : ''}'),
                 onTap: () => showModalBottomSheet(
                   context: context,
                   isScrollControlled: true,
@@ -161,6 +172,20 @@ class SettingsScreen extends StatelessWidget {
                 ),
               );
             },
+          ),
+          ListenableBuilder(
+            listenable: NovelSettings.instance,
+            builder: (context, _) => SwitchListTile(
+              key: const Key('settings-novel-two-page'),
+              secondary: const Icon(Icons.looks_two_outlined),
+              title: const Text('2장씩 넘기기'),
+              subtitle: const Text('좌우 페이지 모드에서 탭 · 키 · 휠 · 밀기 한 번에 2쪽 '
+                  '(끝 · 처음에선 거기서 멈춤, 리더에서 W). '
+                  '태블릿 가로처럼 넓은 화면이면 양쪽 두 면이 펼쳐져요'),
+              value: NovelSettings.instance.twoPageTurn,
+              onChanged: (v) => NovelSettings.instance
+                  .update((s) => s.pagesPerTurn = v ? 2 : 1),
+            ),
           ),
           const _Header('가로 2쪽 보기 (이미지 뷰어 페이지 모드)'),
           ListTile(

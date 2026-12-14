@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'page_turn.dart';
 import 'spread.dart';
 import 'tap_zones.dart';
 
@@ -73,6 +74,7 @@ class ReaderSettings extends ChangeNotifier {
   // ----- 가로 2쪽 보기 -----
   SpreadMode spreadMode = SpreadMode.landscape;
   bool coverAlone = true; // 표지(첫 쪽)는 혼자
+  PageTurnEffect pageEffect = PageTurnEffect.slide; // 페이지 모드 · 2쪽 보기 넘김 효과
   double autoScrollSpeed = 60; // px/초 (웹 뷰어 · 세로 모드)
 
   // ----- 자동 넘기기 (이미지 뷰어) -----
@@ -108,6 +110,7 @@ class ReaderSettings extends ChangeNotifier {
     spreadMode = SpreadMode.values[(_p.getInt('reader.spreadMode') ?? 1)
         .clamp(0, SpreadMode.values.length - 1)];
     coverAlone = _p.getBool('reader.coverAlone') ?? true;
+    pageEffect = PageTurnEffect.parse(_p.getString('reader.pageEffect'));
     autoScrollSpeed = _p.getDouble('reader.autoScrollSpeed') ?? 60;
     autoTurnDirection = AutoTurnDirection.values[
         (_p.getInt('reader.autoTurnDirection') ?? 0)
@@ -136,6 +139,7 @@ class ReaderSettings extends ChangeNotifier {
     _p.setBool('reader.wheelTurnsPages', wheelTurnsPages);
     _p.setInt('reader.spreadMode', spreadMode.index);
     _p.setBool('reader.coverAlone', coverAlone);
+    _p.setString('reader.pageEffect', pageEffect.name);
     _p.setDouble('reader.autoScrollSpeed', autoScrollSpeed);
     _p.setInt('reader.autoTurnDirection', autoTurnDirection.index);
     _p.setInt('reader.autoTurnSeconds', autoTurnSeconds);
