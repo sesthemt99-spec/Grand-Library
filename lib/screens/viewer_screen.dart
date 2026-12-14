@@ -386,13 +386,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(
           duration: const Duration(seconds: 4),
-          content: Text(dest.steps == 0
-              ? '$why 이 페이지에 머물렀어요.'
-              : '$why 바로 앞 페이지로 돌아왔어요.'),
+          content: Text(
+              dest.steps == 0 ? '$why 이 페이지에 머물렀어요.' : '$why 바로 앞 페이지로 돌아왔어요.'),
           action: SnackBarAction(
             label: '첫 화면',
-            onPressed: () => c.loadUrl(
-                urlRequest: URLRequest(url: WebUri(widget.site.url))),
+            onPressed: () =>
+                c.loadUrl(urlRequest: URLRequest(url: WebUri(widget.site.url))),
           ),
         ));
     }
@@ -406,15 +405,17 @@ class _ViewerScreenState extends State<ViewerScreen> {
         content: Text(msg),
         action: SnackBarAction(
           label: '첫 화면',
-          onPressed: () => _c?.loadUrl(
-              urlRequest: URLRequest(url: WebUri(widget.site.url))),
+          onPressed: () =>
+              _c?.loadUrl(urlRequest: URLRequest(url: WebUri(widget.site.url))),
         ),
       ));
   }
+
   void _log(String what) {
     _blockLog.insert(0, (DateTime.now(), what));
     if (_blockLog.length > 50) _blockLog.removeLast();
   }
+
   final _guard = RedirectGuard();
   String _lastGoodUrl = '';
   String? _appliedSig;
@@ -429,8 +430,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _featureOn(String url) => AdBlockStore.instance.config.featureOnFor(url,
       bypassOnce: _bypassKey != null && _bypassKey == historyKey(url));
 
-  bool _blockDialog(JsDialogKind kind, String message, WebUri? frameUrl,
-      bool? isMainFrame) {
+  bool _blockDialog(
+      JsDialogKind kind, String message, WebUri? frameUrl, bool? isMainFrame) {
     if (_dialogAllowKey == historyKey(_url)) return false;
     final store = AdBlockStore.instance;
     try {
@@ -585,9 +586,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     '(확인창은 취소로 닫힘)',
               }),
               selected: store.config.dialogMode == m,
-              trailing: store.config.dialogMode == m
-                  ? const Icon(Icons.check)
-                  : null,
+              trailing:
+                  store.config.dialogMode == m ? const Icon(Icons.check) : null,
               onTap: () => Navigator.pop(ctx, m),
             ),
           if (_dialogAllowKey == historyKey(_url))
@@ -709,9 +709,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
       ..showSnackBar(SnackBar(
         duration: const Duration(seconds: 4),
         content: Text(msg),
-        action: open == null
-            ? null
-            : SnackBarAction(label: '열기', onPressed: open),
+        action:
+            open == null ? null : SnackBarAction(label: '열기', onPressed: open),
       ));
   }
 
@@ -745,8 +744,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
         final cur = (await c.getUrl())?.toString();
         final stillGood = cur == null ||
             historyKey(cur) != key &&
-            !_skipKeys.contains(historyKey(cur)) &&
-            blockReason(cur, p) == null;
+                !_skipKeys.contains(historyKey(cur)) &&
+                blockReason(cur, p) == null;
         if (stillGood) {
           _notifyBlocked('광고 페이지로 넘어가는 것을 막았어요.',
               open: () => _openAllowed(c, url));
@@ -1015,8 +1014,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       return NavigationActionPolicy.CANCEL;
     }
     // 광고 차단: 광고 주소 이동, 저절로 열리는 앱 링크, (강화) 광고성 리다이렉트
-    if (action.isForMainFrame &&
-        historyKey(uri.toString()) != _allowOnceKey) {
+    if (action.isForMainFrame && historyKey(uri.toString()) != _allowOnceKey) {
       final verdict = decideNavigation(
         url: uri.toString(),
         currentUrl: _url,
@@ -1129,7 +1127,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
       return false;
     }
     if (verdict == PopupVerdict.ask) {
-      _notifyBlocked('다른 사이트 새 창: ${uri.host}', open: () => _openAllowed(c, uri));
+      _notifyBlocked('다른 사이트 새 창: ${uri.host}',
+          open: () => _openAllowed(c, uri));
       return false;
     }
     if (uri.scheme == 'http' && _mustUpgradeHttp) {
@@ -1158,8 +1157,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     store.removeHistoryUrl(url);
     // 뒤로/앞으로 한 칸 간 결과라면 자동으로 더 움직이지 않고 알려만 줘요
     // (방문 순서대로 한 칸씩: 여러 칸 점프하지 않음)
-    final fromStep =
-        _msSinceBackIntent >= 0 && _msSinceBackIntent < 8000;
+    final fromStep = _msSinceBackIntent >= 0 && _msSinceBackIntent < 8000;
     if (fromStep) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -1321,134 +1319,99 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   PreferredSizeWidget _appBar() {
-    final bookmarked = store.isBookmarked(_url);
-    final host = Uri.tryParse(_url)?.host ?? '';
-    final width = MediaQuery.sizeOf(context).width;
-    final narrow = width < 420; // 폰 세로: 새로고침은 ⋮ 메뉴로
-    final wide = width >= 700; // 태블릿 가로 등: 돌아가기 버튼에 이름 글자도 (제목 자리 확보)
     // 기록을 아직 못 읽었을 때도 같은 규칙(진입 화면 이름 → '이전 화면')
     final label = _returnLabel.isEmpty
         ? returnButtonLabel(previousScreen: widget.returnLabel)
         : _returnLabel;
     return AppBar(
-      // 왼쪽 위: 방문 순서 (지금 몇 번째 / 전체). 누르면 방문 기록
-      leadingWidth: 76,
-      leading: Center(
-        child: NavPositionBadge(
-          current: _navIndex,
-          total: _navTotal,
-          onTap: _showNavHistory,
-        ),
+      // 배지 · 제목 · 버튼 배치는 ViewerTopBar가 폭에 맞춰 정해요 (viewer_bar_widgets.dart)
+      automaticallyImplyLeading: false,
+      titleSpacing: 0,
+      title: ViewerTopBar(
+        navCurrent: _navIndex,
+        navTotal: _navTotal,
+        onNavTap: _showNavHistory,
+        title: _title.isEmpty ? widget.site.name : _title,
+        host: Uri.tryParse(_url)?.host ?? '',
+        canBack: _canBack,
+        canForward: _canFwd,
+        onBack: _webBack,
+        onForward: _webForward,
+        // 돌아가기: 회차면 기록 안의 작품 목록으로, 아니면 뷰어를 닫고 앱의 이전 화면으로
+        returnLabel: label,
+        returnToList: _canReturnToList,
+        onReturn: _backToList,
+        onRefresh: () => _c?.reload(),
+        bookmarked: store.isBookmarked(_url),
+        onBookmark: () =>
+            setState(() => store.toggleBookmark(widget.site.id, _title, _url)),
+        menu: _menuButton,
       ),
-      titleSpacing: 4,
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            _title.isEmpty ? widget.site.name : _title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 16),
+    );
+  }
+
+  /// ⋮ 메뉴. [refreshInMenu]: 좁은 화면이라 새로고침을 메뉴로 옮겼는지
+  Widget _menuButton(bool refreshInMenu) {
+    return PopupMenuButton<String>(
+      onSelected: _menu,
+      itemBuilder: (_) => [
+        if (refreshInMenu)
+          const PopupMenuItem(value: 'reload', child: Text('새로고침')),
+        if (_isMobile)
+          CheckedPopupMenuItem(
+            value: 'desktop',
+            checked: _desktop,
+            child: const Text('PC 버전으로 보기'),
           ),
-          Text(host,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall),
-        ],
-      ),
-      actions: [
-        IconButton(
-          tooltip: '사이트 안 이전 페이지',
-          icon: const Icon(Icons.chevron_left),
-          onPressed: _canBack ? _webBack : null,
+        const PopupMenuItem(value: 'full', child: Text('전체화면으로 보기')),
+        CheckedPopupMenuItem(
+          value: 'auto',
+          checked: _autoScroll != null,
+          child: const Text('자동 스크롤'),
         ),
-        IconButton(
-          tooltip: '사이트 안 다음 페이지',
-          icon: const Icon(Icons.chevron_right),
-          onPressed: _canFwd ? _webForward : null,
+        CheckedPopupMenuItem(
+          value: 'bypass',
+          checked: _bypassOnce,
+          enabled: _bypassOnce || _policyFor(_url).active,
+          child: const Text('일시 우회 (이 페이지만 차단 끄기)'),
         ),
-        // 돌아가기: 회차면 기록 안의 작품 목록으로, 아니면 뷰어를 닫고 앱의 이전 화면으로.
-        // 이름은 그 목적지(목록 페이지 제목 · 이전 화면 이름)
-        ReturnButton(
-          label: label,
-          toList: _canReturnToList,
-          showText: wide,
-          onPressed: _backToList,
+        PopupMenuItem(
+          value: 'blocklog',
+          enabled: _blockLog.isNotEmpty,
+          child: Text('막은 기록 (${_blockLog.length})'),
         ),
-        if (!narrow)
-          IconButton(
-            tooltip: '새로고침',
-            icon: const Icon(Icons.refresh),
-            onPressed: () => _c?.reload(),
-          ),
-        IconButton(
-          tooltip: bookmarked ? '책갈피 해제' : '책갈피',
-          icon: Icon(bookmarked ? Icons.star : Icons.star_border),
-          onPressed: () => setState(
-              () => store.toggleBookmark(widget.site.id, _title, _url)),
+        PopupMenuItem(
+          value: 'cleanpopups',
+          enabled: _c != null,
+          child: const Text('지금 화면 가운데 팝업 치우기'),
         ),
-        PopupMenuButton<String>(
-          onSelected: _menu,
-          itemBuilder: (_) => [
-            if (narrow) const PopupMenuItem(value: 'reload', child: Text('새로고침')),
-            if (_isMobile)
-              CheckedPopupMenuItem(
-                value: 'desktop',
-                checked: _desktop,
-                child: const Text('PC 버전으로 보기'),
-              ),
-            const PopupMenuItem(value: 'full', child: Text('전체화면으로 보기')),
-            CheckedPopupMenuItem(
-              value: 'auto',
-              checked: _autoScroll != null,
-              child: const Text('자동 스크롤'),
-            ),
-            CheckedPopupMenuItem(
-              value: 'bypass',
-              checked: _bypassOnce,
-              enabled: _bypassOnce || _policyFor(_url).active,
-              child: const Text('일시 우회 (이 페이지만 차단 끄기)'),
-            ),
-            PopupMenuItem(
-              value: 'blocklog',
-              enabled: _blockLog.isNotEmpty,
-              child: Text('막은 기록 (${_blockLog.length})'),
-            ),
-            PopupMenuItem(
-              value: 'cleanpopups',
-              enabled: _c != null,
-              child: const Text('지금 화면 가운데 팝업 치우기'),
-            ),
-            PopupMenuItem(
-              value: 'dialogs',
-              child: Text('알림창 차단: '
-                  '${AdBlockStore.instance.config.dialogMode.label}'
-                  '${_dialogAllowKey == historyKey(_url) ? ' (이 페이지 허용 중)' : ''}'),
-            ),
-            PopupMenuItem(
-              value: 'adrules',
-              child: Text('이 사이트 광고 차단 · 우회 규칙'
-                  '${_blockedCount > 0 ? ' (막은 것 $_blockedCount)' : ''}'),
-            ),
-            CheckedPopupMenuItem(
-              value: 'turn',
-              checked: _turnTimer != null,
-              child: Text('자동 넘기기 (${_forward ? '앞장' : '뒷장'} · '
-                  '${rs.autoTurnSeconds}초)'),
-            ),
-            CheckedPopupMenuItem(
-              value: 'awake',
-              checked: ReaderSettings.instance.keepScreenOn,
-              child: const Text('화면 켜짐 유지'),
-            ),
-            const PopupMenuItem(value: 'assist', child: Text('밝기 · 보기 보조')),
-            PopupMenuItem(value: 'top', child: Text('맨 위로')),
-            PopupMenuItem(value: 'home', child: Text('서비스 첫 화면')),
-            PopupMenuItem(value: 'copy', child: Text('주소 복사')),
-            PopupMenuItem(value: 'external', child: Text('브라우저로 열기')),
-          ],
+        PopupMenuItem(
+          value: 'dialogs',
+          child: Text('알림창 차단: '
+              '${AdBlockStore.instance.config.dialogMode.label}'
+              '${_dialogAllowKey == historyKey(_url) ? ' (이 페이지 허용 중)' : ''}'),
         ),
+        PopupMenuItem(
+          value: 'adrules',
+          child: Text('이 사이트 광고 차단 · 우회 규칙'
+              '${_blockedCount > 0 ? ' (막은 것 $_blockedCount)' : ''}'),
+        ),
+        CheckedPopupMenuItem(
+          value: 'turn',
+          checked: _turnTimer != null,
+          child: Text('자동 넘기기 (${_forward ? '앞장' : '뒷장'} · '
+              '${rs.autoTurnSeconds}초)'),
+        ),
+        CheckedPopupMenuItem(
+          value: 'awake',
+          checked: ReaderSettings.instance.keepScreenOn,
+          child: const Text('화면 켜짐 유지'),
+        ),
+        const PopupMenuItem(value: 'assist', child: Text('밝기 · 보기 보조')),
+        PopupMenuItem(value: 'top', child: Text('맨 위로')),
+        PopupMenuItem(value: 'home', child: Text('서비스 첫 화면')),
+        PopupMenuItem(value: 'copy', child: Text('주소 복사')),
+        PopupMenuItem(value: 'external', child: Text('브라우저로 열기')),
       ],
     );
   }
@@ -1579,7 +1542,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
                       _applyPageSettings(force: true); // 새 페이지에 필터 · 터치존
                       if (url != null &&
                           !_skipKeys.contains(historyKey(url.toString())) &&
-                          blockReason(url.toString(),
+                          blockReason(
+                                  url.toString(),
                                   _policyFor(_lastGoodUrl.isEmpty
                                       ? url.toString()
                                       : _lastGoodUrl)) ==
