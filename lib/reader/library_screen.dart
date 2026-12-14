@@ -5,6 +5,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../novel/novel_book.dart';
+import '../novel/novel_reader_screen.dart';
 import 'library_store.dart';
 import 'local_book.dart';
 import 'reader_screen.dart';
@@ -37,12 +39,13 @@ String? directoryUriToPath(Uri uri) {
 }
 
 /// '내 파일' 탭 = 서재.
-/// 기기에 있는 폴더·ZIP·CBZ를 등록해 표지 목록으로 보고,
+/// 기기에 있는 폴더·ZIP·CBZ와 소설(TXT·EPUB)을 등록해 표지 목록으로 보고,
 /// 태그 · 즐겨찾기 · 검색(tag:태그 -tag:제외) · 정렬 · 스와이프 동작을 지원합니다.
 class LibraryPage extends StatefulWidget {
   const LibraryPage({super.key});
 
   static Future<void> openPath(BuildContext context, String path) async {
+    if (NovelBook.isNovelPath(path)) return openNovel(context, path);
     final nav = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
     try {
@@ -57,10 +60,43 @@ class LibraryPage extends StatefulWidget {
     }
   }
 
-  static Future<void> pickFile(BuildContext context) async {
+  /// TXT · EPUB 소설: 소설 리더로 열고, 서재에 등록 (쪽수 = 화 수, 이어보기 = 화 번호)
+  static Future<void> openNovel(BuildContext context, String path) async {
+    final nav = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final lib = LibraryStore.instance;
+    final rs = ReaderSettings.instance;
+    try {
+      final book = await NovelBook.open(path);
+      final isNew = lib[path] == null;
+      rs.addRecentBook(path);
+      lib.touch(path, pageCount: book.chapters.length);
+      // EPUB은 파일 이름 대신 책 제목으로 (처음 등록할 때만, 직접 바꾼 이름은 그대로)
+      if (isNew && book.title.trim().isNotEmpty) lib.rename(path, book.title);
+      if (book.encoding == 'cp949') {
+        messenger.showSnackBar(const SnackBar(
+            content: Text('한글 인코딩(EUC-KR/CP949) 파일로 읽었어요.'),
+            duration: Duration(seconds: 2)));
+      }
+      await nav.push(MaterialPageRoute(
+        builder: (_) => NovelReaderScreen(
+          book: book,
+          isBookmarked: (b) => lib[b.path]?.favorite ?? false,
+          onToggleBookmark: (b) => lib.toggleFavorite(b.path),
+          onProgress: (b, pos) => rs.saveLastPage(b.path, pos.chapter),
+        ),
+      ));
+      lib.touch(path, pageCount: book.chapters.length);
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('열지 못했어요: $e')));
+    }
+  }
+
+  static Future<void> pickFile(BuildContext context,
+      {List<String> extensions = const ['zip', 'cbz']}) async {
     final f = await FilePicker.pickFile(
       type: FileType.custom,
-      allowedExtensions: ['zip', 'cbz'],
+      allowedExtensions: extensions,
     );
     if (f == null) return;
     // 안드로이드 저장소 선택기는 content:// 주소를 주기도 해서,
@@ -137,7 +173,7 @@ class _LibraryPageState extends State<LibraryPage> {
               padding: EdgeInsets.all(24),
               child: Text(
                 '기기에 있는 만화 파일을 서재에 넣어 보세요.\n'
-                '아래 + 버튼으로 폴더나 ZIP·CBZ 파일을 고를 수 있어요.',
+                '아래 + 버튼으로 폴더, ZIP·CBZ, 소설(TXT·EPUB) 파일을 고를 수 있어요.',
                 textAlign: TextAlign.center,
               ),
             ),
@@ -418,7 +454,7 @@ class _LibraryPageState extends State<LibraryPage> {
         ? '파일을 찾을 수 없어요'
         : b.pageCount == 0
             ? '아직 안 읽음'
-            : '${last + 1} / ${b.pageCount}쪽 · ${(progress * 100).round()}%';
+            : '${last + 1} / ${b.pageCount}${NovelBook.isNovelPath(b.path) ? '화' : '쪽'} · ${(progress * 100).round()}%';
 
     Widget tagChip(String t) => InkWell(
           borderRadius: BorderRadius.circular(4),
@@ -591,9 +627,11 @@ class BookCover extends StatelessWidget {
             final bytes = snap.data;
             if (bytes == null) {
               return Icon(
-                snap.connectionState == ConnectionState.done
-                    ? Icons.menu_book_outlined
-                    : Icons.hourglass_empty,
+                snap.connectionState != ConnectionState.done
+                    ? Icons.hourglass_empty
+                    : NovelBook.isNovelPath(path)
+                        ? Icons.auto_stories_outlined
+                        : Icons.menu_book_outlined,
                 color: cs.onSurfaceVariant,
               );
             }
@@ -634,6 +672,16 @@ Future<void> showOpenBookSheet(BuildContext context) => showModalBottomSheet(
             onTap: () {
               Navigator.pop(sheet);
               LibraryPage.pickFile(context);
+            },
+          ),
+          ListTile(
+            key: const Key('open-novel-file'),
+            leading: const Icon(Icons.auto_stories_outlined),
+            title: const Text('소설 파일 열기 (TXT · EPUB)'),
+            subtitle: const Text('UTF-8 · EUC-KR(CP949) 자동 인식'),
+            onTap: () {
+              Navigator.pop(sheet);
+              LibraryPage.pickFile(context, extensions: const ['txt', 'epub']);
             },
           ),
         ]),

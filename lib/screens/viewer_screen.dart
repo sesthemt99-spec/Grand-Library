@@ -11,6 +11,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../assist/assist_overlay.dart';
 import '../assist/display_filter.dart';
 import '../models.dart';
+import '../novel/novel_reader_screen.dart';
+import '../novel/novel_settings.dart';
 import '../reader/reader_settings.dart';
 import '../reader/tap_zones.dart';
 import '../store.dart';
@@ -19,6 +21,7 @@ import 'viewer_bar_widgets.dart';
 import '../web/adblock.dart';
 import '../web/adblock_store.dart';
 import '../web/history_nav.dart';
+import '../web/novel_extract.dart';
 import '../web/url_utils.dart';
 import '../web/web_page_turn.dart';
 
@@ -781,6 +784,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     AdBlockStore.instance.removeListener(_onAdblockChanged);
     _autoScroll?.cancel();
     _turnTimer?.cancel();
+    _novelDetectTimer?.cancel();
     if (_isMobile) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
@@ -1266,8 +1270,98 @@ class _ViewerScreenState extends State<ViewerScreen> {
     _toast('페이지를 열지 못했어요: ${err.description}\n$s');
   }
 
+  // ---------- 소설 리더 모드 ----------
+  /// 페이지가 다 열릴 때까지 기다리는 중 (리더에서 이전/다음 화를 불러올 때)
+  Completer<String?>? _novelLoad;
+
+  /// 지금 페이지가 소설 본문처럼 보이면 '소설 리더' 빠른 버튼을 보여 줘요
+  bool _novelDetected = false;
+  bool _inNovelReader = false;
+  Timer? _novelDetectTimer;
+
+  Future<WebNovelPage?> _extractNovel() async {
+    final c = _c;
+    if (c == null) return null;
+    try {
+      final raw = await c.evaluateJavascript(source: webNovelExtractJs);
+      return WebNovelPage.parse(raw, pageUrl: _url);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _scheduleNovelDetect() {
+    _novelDetectTimer?.cancel();
+    if (_inNovelReader) return;
+    _novelDetectTimer = Timer(const Duration(milliseconds: 700), () async {
+      final page = await _extractNovel();
+      if (!mounted || _inNovelReader) return;
+      final found = page?.looksLikeNovel ?? false;
+      if (found != _novelDetected) setState(() => _novelDetected = found);
+    });
+  }
+
+  /// 리더에서 이전/다음 화: 살아 있는 웹뷰로 그 주소를 열고, 다 열리면 본문을 다시 뽑아요.
+  /// (광고 차단 · 우회 · 알림창 차단은 웹 뷰어 그대로 적용)
+  Future<WebNovelPage?> _openNovelUrl(String url) async {
+    final c = _c;
+    if (c == null) return null;
+    final wait = _novelLoad = Completer<String?>();
+    await c.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
+    try {
+      await wait.future.timeout(const Duration(seconds: 25));
+    } on TimeoutException {
+      return null;
+    } finally {
+      if (identical(_novelLoad, wait)) _novelLoad = null;
+    }
+    // 글을 늦게 그리는 사이트를 위해 잠깐 기다렸다가 뽑고, 비었으면 한 번 더
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    var page = await _extractNovel();
+    if (page == null || page.paragraphs.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      page = await _extractNovel();
+    }
+    return page;
+  }
+
+  Future<void> _openNovelReader() async {
+    final page = await _extractNovel();
+    if (!mounted) return;
+    if (page == null || page.paragraphs.isEmpty) {
+      _toast('이 페이지에서 소설 본문을 찾지 못했어요.');
+      return;
+    }
+    _novelDetectTimer?.cancel();
+    setState(() => _inNovelReader = true);
+    final source = WebNovelSource(page, _openNovelUrl);
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => NovelReaderScreen(
+        book: page.toBook(),
+        source: source,
+        closeLabel: '원본 웹페이지',
+        isBookmarked: (b) => store.isBookmarked(b.path),
+        onToggleBookmark: (b) => store.toggleBookmark(
+            widget.site.id, source.bookmarkTitle, b.path),
+      ),
+    ));
+    if (!mounted) return;
+    setState(() => _inNovelReader = false);
+    // 원본 웹페이지로 돌아오면 리더에서 읽던 곳 근처로 스크롤
+    final pos = NovelSettings.instance.position(source.page.url);
+    if (pos.offset > 0) {
+      _c?.evaluateJavascript(
+          source: '(function(){var h=document.documentElement.scrollHeight-'
+              'innerHeight;window.scrollTo(0,Math.max(0,h*${pos.offset}));})()');
+    }
+    _refreshNav();
+    _scheduleNovelDetect();
+  }
+
   void _menu(String v) async {
     switch (v) {
+      case 'novel':
+        await _openNovelReader();
       case 'full':
         _setImmersive(true);
       case 'home':
@@ -1364,6 +1458,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
             child: const Text('PC 버전으로 보기'),
           ),
         const PopupMenuItem(value: 'full', child: Text('전체화면으로 보기')),
+        PopupMenuItem(
+          value: 'novel',
+          child: Row(children: [
+            const Expanded(child: Text('소설 리더 모드')),
+            if (_novelDetected)
+              const Icon(Icons.auto_stories_outlined, size: 18),
+          ]),
+        ),
         CheckedPopupMenuItem(
           value: 'auto',
           checked: _autoScroll != null,
@@ -1560,12 +1662,23 @@ class _ViewerScreenState extends State<ViewerScreen> {
                         _record();
                       }
                       _refreshNav();
+                      final wait = _novelLoad;
+                      if (wait != null && !wait.isCompleted) {
+                        wait.complete(url?.toString());
+                      }
+                      if (_novelDetected) setState(() => _novelDetected = false);
+                      _scheduleNovelDetect();
                     },
                   ),
                 ),
               const Positioned.fill(child: NightFilterOverlay()),
               if (_autoScroll != null) _autoScrollPill(),
               if (_turnTimer != null) _autoTurnPill(),
+              if (_novelDetected &&
+                  !_inNovelReader &&
+                  _autoScroll == null &&
+                  _turnTimer == null)
+                _novelQuickAction(),
               if (_progress < 1)
                 Positioned(
                   top: 0,
@@ -1594,6 +1707,22 @@ class _ViewerScreenState extends State<ViewerScreen> {
       )),
     );
   }
+
+  /// 빠른 액션: 소설 본문 페이지면 오른쪽 아래에 '소설 리더' 버튼
+  Widget _novelQuickAction() => Positioned(
+        right: 16,
+        bottom: 16,
+        child: SafeArea(
+          child: FloatingActionButton.extended(
+            key: const Key('novel-quick-action'),
+            heroTag: 'novel-reader',
+            tooltip: '소설 리더 모드',
+            onPressed: _openNovelReader,
+            icon: const Icon(Icons.auto_stories_outlined),
+            label: const Text('소설 리더'),
+          ),
+        ),
+      );
 
   /// 자동 스크롤 중임을 알려 주는 알약 모양 표시 (속도 조절 · 멈춤)
   Widget _autoScrollPill() {

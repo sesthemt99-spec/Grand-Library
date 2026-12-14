@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -50,5 +52,35 @@ void main() {
     await tester.longPress(find.text('원피스'));
     await tester.pump();
     expect(find.text('1권 선택'), findsOneWidget);
+  });
+
+  testWidgets('소설(TXT · EPUB)도 서재에서 함께: 화 단위 진도 · 소설 아이콘 · 태그 검색',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await ReaderSettings.instance.load();
+    final lib = LibraryStore.instance;
+    await lib.load();
+    final dir = Directory.systemTemp.createTempSync('lib-novel');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final txt = '${dir.path}/달빛 검객.txt';
+    File(txt).writeAsStringSync('1화\n본문\n2화\n본문');
+    lib.touch(txt, pageCount: 12);
+    ReaderSettings.instance.saveLastPage(txt, 2);
+    lib.addTags([txt], ['무협']);
+    lib.touch('/x/원피스.cbz', pageCount: 3);
+
+    await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: LibraryPage())));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('달빛 검객'), findsOneWidget);
+    expect(find.textContaining('3 / 12화 · 25%'), findsOneWidget);
+    expect(find.byIcon(Icons.auto_stories_outlined), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ActionChip, '무협'));
+    await tester.pump();
+    expect(find.text('1권'), findsOneWidget);
+    expect(find.text('원피스'), findsNothing);
   });
 }

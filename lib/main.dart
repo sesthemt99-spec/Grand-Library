@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'novel/novel_settings.dart';
 import 'reader/library_store.dart';
 import 'reader/reader_settings.dart';
 import 'screens/home_screen.dart';
@@ -13,6 +14,7 @@ Future<void> main() async {
   await store.load();
   await ReaderSettings.instance.load();
   await LibraryStore.instance.load();
+  await NovelSettings.instance.load();
   await AdBlockStore.instance.load();
   runApp(ToonHubApp(store: store));
 }
