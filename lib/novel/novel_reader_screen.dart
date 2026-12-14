@@ -1,0 +1,819 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../assist/assist_overlay.dart';
+import '../reader/reader_settings.dart';
+import '../reader/tap_zones.dart';
+import 'novel_book.dart';
+import 'novel_settings.dart';
+import 'paginate.dart';
+
+/// 웹소설처럼 바깥에서 이전/다음 화를 불러오는 경우 (웹 뷰어 연동)
+abstract class NovelChapterSource {
+  bool canLoad(int dir);
+
+  /// 이전(-1)/다음(1) 화를 불러와 새 책(한 화)으로 돌려줘요. 못 찾으면 null.
+  Future<NovelBook?> load(int dir);
+}
+
+/// 소설 리더 (TXT · EPUB · 웹소설 리더 모드 공통).
+/// - 세로 스크롤 / 좌우 페이지 넘김, 글자 크기 · 줄 간격 · 좌우 여백 · 문단 간격
+/// - 배경 테마: 기본 · 미색(세피아) · 다크
+/// - 목차(화 목록), 이전/다음 화, 읽던 곳 자동 저장 · 이어보기
+/// - 터치존(설정 > 터치존을 그대로 사용), 키보드 · 마우스, 북마크, 눈 보호 필터, 화면 켜짐 유지
+/// - 키보드: ←/→ 쪽(스크롤 모드는 한 화면), ↑/↓ 조금, Space/PgDn · Shift+Space/PgUp 한 화면,
+///   Home/End 화의 처음/끝, [ / ] 또는 P/N 이전/다음 화, +/− 글자 크기,
+///   C 목차, B 북마크, V 넘김 방식, T 배경 테마, M 메뉴, Esc 닫기
+class NovelReaderScreen extends StatefulWidget {
+  final NovelBook book;
+
+  /// 웹소설이면 이전/다음 화 불러오기
+  final NovelChapterSource? source;
+
+  /// 닫기 버튼 글자 (웹: '원본 웹페이지')
+  final String closeLabel;
+
+  /// 북마크 (로컬: 서재 즐겨찾기, 웹: 북마크)
+  final bool Function(NovelBook book)? isBookmarked;
+  final void Function(NovelBook book)? onToggleBookmark;
+
+  /// 읽는 화가 바뀌거나 위치가 저장될 때 (진도 기록용)
+  final void Function(NovelBook book, NovelPosition pos)? onProgress;
+
+  const NovelReaderScreen({
+    super.key,
+    required this.book,
+    this.source,
+    this.closeLabel = '닫기',
+    this.isBookmarked,
+    this.onToggleBookmark,
+    this.onProgress,
+  });
+
+  @override
+  State<NovelReaderScreen> createState() => NovelReaderScreenState();
+}
+
+class NovelReaderScreenState extends State<NovelReaderScreen> {
+  final ns = NovelSettings.instance;
+  final rs = ReaderSettings.instance;
+
+  late NovelBook book = widget.book;
+  int chapter = 0;
+  bool _ui = false;
+  bool _loading = false;
+
+  // 스크롤 모드
+  ScrollController _scroll = ScrollController();
+
+  // 페이지 모드
+  PageController? _pager;
+  List<List<PageSegment>> _pages = const [];
+  String _pagesKey = '';
+  int page = 0;
+
+  /// 화를 바꾼 뒤 이동할 위치 (0~1, 1 = 끝)
+  double? _pendingOffset;
+
+  Timer? _saveTimer;
+
+  bool get _paged => ns.flow == NovelFlow.paged;
+  NovelChapter get _ch => book.chapters[chapter];
+  int get chapterCount => book.chapters.length;
+
+  @override
+  void initState() {
+    super.initState();
+    final pos = ns.position(book.path);
+    chapter = pos.chapter.clamp(0, chapterCount - 1);
+    _pendingOffset = pos.offset;
+    ns.addListener(_onSettings);
+    rs.addListener(_onSettings);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _report());
+  }
+
+  @override
+  void dispose() {
+    _saveTimer?.cancel();
+    _savePosition();
+    ns.removeListener(_onSettings);
+    rs.removeListener(_onSettings);
+    _scroll.dispose();
+    _pager?.dispose();
+    super.dispose();
+  }
+
+  late NovelFlow _shownFlow = ns.flow;
+  late String _layoutSig = _sig();
+  String _sig() =>
+      '${ns.flow}|${ns.fontSize}|${ns.lineHeight}|${ns.sidePadding}|${ns.paragraphGap}';
+
+  void _onSettings() {
+    if (!mounted) return;
+    // 글자 크기 · 여백 · 넘김 방식이 바뀌면 지금 위치(비율)를 기억했다가 다시 맞춰요.
+    // 배경 · 필터만 바뀌면 위치는 그대로.
+    final sig = _sig();
+    if (sig != _layoutSig) {
+      _layoutSig = sig;
+      _pendingOffset ??= _offsetIn(_shownFlow);
+      if (ns.flow != _shownFlow) _pagesKey = '';
+      _shownFlow = ns.flow;
+    }
+    setState(() {});
+  }
+
+  // ---------- 위치 ----------
+  /// 이 화 안에서 읽은 비율 (0~1)
+  double get offset => _offsetIn(ns.flow);
+
+  double _offsetIn(NovelFlow flow) {
+    if (flow == NovelFlow.paged) {
+      return _pages.length <= 1 ? 0 : page / (_pages.length - 1);
+    }
+    if (!_scroll.hasClients) return _pendingOffset ?? 0;
+    final max = _scroll.position.maxScrollExtent;
+    return max <= 0 ? 0 : (_scroll.offset / max).clamp(0.0, 1.0);
+  }
+
+  NovelPosition get position => NovelPosition(chapter, offset);
+
+  void _savePosition() {
+    ns.savePosition(book.path, position);
+    widget.onProgress?.call(book, position);
+  }
+
+  void _report() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) _savePosition();
+    });
+  }
+
+  // ---------- 이동 ----------
+  Future<void> goChapter(int i, {double offset = 0}) async {
+    if (i < 0 || i >= chapterCount) {
+      final dir = i < 0 ? -1 : 1;
+      if (widget.source?.canLoad(dir) ?? false) {
+        await _loadAdjacent(dir);
+      } else {
+        _toast(i < 0 ? '첫 화예요.' : '마지막 화예요.');
+      }
+      return;
+    }
+    _savePosition();
+    setState(() {
+      chapter = i;
+      _pendingOffset = offset;
+      _pagesKey = '';
+    });
+    _report();
+  }
+
+  Future<void> _loadAdjacent(int dir) async {
+    if (_loading) return;
+    _savePosition();
+    setState(() => _loading = true);
+    NovelBook? next;
+    try {
+      next = await widget.source!.load(dir);
+    } catch (_) {
+      next = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      if (next != null) {
+        book = next;
+        chapter = 0;
+        final saved = ns.position(next.path);
+        _pendingOffset =
+            saved.chapter == 0 && saved.offset > 0 ? saved.offset : 0;
+        _pagesKey = '';
+      }
+    });
+    if (next == null) {
+      _toast(dir < 0 ? '이전 화를 찾지 못했어요.' : '다음 화를 찾지 못했어요.');
+    } else {
+      _report();
+    }
+  }
+
+  void next() {
+    if (_paged) {
+      if (page < _pages.length - 1) {
+        _pager?.jumpToPage(page + 1);
+      } else {
+        goChapter(chapter + 1);
+      }
+    } else {
+      _screen(1);
+    }
+  }
+
+  void prev() {
+    if (_paged) {
+      if (page > 0) {
+        _pager?.jumpToPage(page - 1);
+      } else if (chapter > 0) {
+        goChapter(chapter - 1, offset: 1);
+      } else {
+        goChapter(-1);
+      }
+    } else {
+      _screen(-1);
+    }
+  }
+
+  /// 한 화면 아래/위 (스크롤 모드). 끝에서 한 번 더 내리면 다음 화.
+  void _screen(int dir) {
+    if (_paged) return dir > 0 ? next() : prev();
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    if (dir > 0 && pos.pixels >= pos.maxScrollExtent - 1) {
+      goChapter(chapter + 1);
+      return;
+    }
+    if (dir < 0 && pos.pixels <= 0) {
+      if (chapter > 0) {
+        goChapter(chapter - 1, offset: 1);
+      } else {
+        goChapter(-1);
+      }
+      return;
+    }
+    final step = pos.viewportDimension * 0.9 * dir;
+    _scroll.animateTo((pos.pixels + step).clamp(0.0, pos.maxScrollExtent),
+        duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+  }
+
+  void _nudge(int dir) {
+    if (_paged) return dir > 0 ? next() : prev();
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    _scroll.jumpTo((pos.pixels + 60.0 * dir).clamp(0.0, pos.maxScrollExtent));
+  }
+
+  void _edge(bool end) {
+    if (_paged) {
+      _pager?.jumpToPage(end ? _pages.length - 1 : 0);
+    } else if (_scroll.hasClients) {
+      _scroll.jumpTo(end ? _scroll.position.maxScrollExtent : 0);
+    }
+  }
+
+  void _toggleMenu() => setState(() => _ui = !_ui);
+
+  void _toast(String msg) {
+    final m = ScaffoldMessenger.maybeOf(context);
+    m?.hideCurrentSnackBar();
+    m?.showSnackBar(
+        SnackBar(content: Text(msg), duration: const Duration(seconds: 2)));
+  }
+
+  void _bumpFont(double d) => ns.update((s) => s.fontSize += d);
+
+  void _cycleTheme() => ns.update((s) => s.theme =
+      NovelTheme.values[(s.theme.index + 1) % NovelTheme.values.length]);
+
+  void _toggleFlow() => ns.update((s) =>
+      s.flow = s.flow == NovelFlow.paged ? NovelFlow.scroll : NovelFlow.paged);
+
+  void _toggleBookmark() {
+    final f = widget.onToggleBookmark;
+    if (f == null) return;
+    f(book);
+    setState(() {});
+    _toast(
+        widget.isBookmarked?.call(book) ?? false ? '북마크에 넣었어요.' : '북마크에서 뺐어요.');
+  }
+
+  // ---------- 터치 · 마우스 ----------
+  void _onTapUp(TapUpDetails d, Size size) {
+    if (!rs.tapZones) return _toggleMenu();
+    final zone = tapZoneAt(
+        d.localPosition.dx / size.width, d.localPosition.dy / size.height);
+    switch (tapActionFor(rs.tapZoneActions, zone)) {
+      case TapAction.none:
+        return;
+      case TapAction.nextPage:
+        next();
+      case TapAction.prevPage:
+        prev();
+      case TapAction.screenDown:
+        _screen(1);
+      case TapAction.screenUp:
+        _screen(-1);
+      case TapAction.toggleMenu:
+        _toggleMenu();
+    }
+  }
+
+  DateTime _lastWheel = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _onPointerSignal(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent || e.scrollDelta.dy == 0) return;
+    final dy = e.scrollDelta.dy;
+    if (HardwareKeyboard.instance.isControlPressed) {
+      _bumpFont(dy < 0 ? 1 : -1);
+      return;
+    }
+    if (_paged && rs.wheelTurnsPages) {
+      final now = DateTime.now();
+      if (now.difference(_lastWheel).inMilliseconds < 250) return;
+      _lastWheel = now;
+      dy > 0 ? next() : prev();
+    }
+  }
+
+  void _onPointerDown(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.mouse) return;
+    if (e.buttons & kBackMouseButton != 0) {
+      prev();
+    } else if (e.buttons & kForwardMouseButton != 0) {
+      next();
+    } else if (e.buttons & kSecondaryMouseButton != 0) {
+      _toggleMenu();
+    }
+  }
+
+  // ---------- 화면 ----------
+  TextStyle get _titleStyle => ns.textStyle().copyWith(
+      fontSize: ns.fontSize * 1.3, fontWeight: FontWeight.bold, height: 1.4);
+
+  Widget _scrollView() {
+    final style = ns.textStyle();
+    final gap = ns.fontSize * ns.paragraphGap;
+    final paras = _ch.paragraphs;
+    final hasNext =
+        chapter < chapterCount - 1 || (widget.source?.canLoad(1) ?? false);
+    if (_pendingOffset != null) {
+      final target = _pendingOffset!;
+      _pendingOffset = null;
+      // 새 화는 새 스크롤로 (예전 위치가 남지 않게)
+      final old = _scroll;
+      _scroll = ScrollController();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        old.dispose();
+        _jumpScrollTo(target, 0);
+      });
+    }
+    return NotificationListener<ScrollEndNotification>(
+      onNotification: (_) {
+        _report();
+        return false;
+      },
+      child: ListView.builder(
+        key: ValueKey('scroll-${book.path}-$chapter'),
+        controller: _scroll,
+        padding: EdgeInsets.fromLTRB(ns.sidePadding,
+            MediaQuery.paddingOf(context).top + 24, ns.sidePadding, 48),
+        itemCount: paras.length + 2,
+        itemBuilder: (_, i) {
+          if (i == 0) {
+            return Padding(
+              padding: EdgeInsets.only(bottom: ns.fontSize * 1.2),
+              child: Text(_ch.title, style: _titleStyle),
+            );
+          }
+          if (i == paras.length + 1) {
+            return Padding(
+              padding: const EdgeInsets.only(top: 32),
+              child: Center(
+                child: hasNext
+                    ? FilledButton.tonalIcon(
+                        key: const Key('novel-next-chapter'),
+                        onPressed: () => goChapter(chapter + 1),
+                        icon: const Icon(Icons.skip_next_rounded),
+                        label: const Text('다음 화'),
+                      )
+                    : Text('— 끝 —',
+                        style: style.copyWith(
+                            color: ns.theme.text.withValues(alpha: 0.5))),
+              ),
+            );
+          }
+          return Padding(
+            padding: EdgeInsets.only(top: i == 1 ? 0 : gap),
+            child: Text(paras[i - 1], style: style),
+          );
+        },
+      ),
+    );
+  }
+
+  /// 긴 화는 목록이 천천히 만들어지므로, 끝 쪽이면 몇 번 나눠 맞춰요
+  void _jumpScrollTo(double frac, int tries) {
+    if (!mounted || !_scroll.hasClients) return;
+    final max = _scroll.position.maxScrollExtent;
+    _scroll.jumpTo((max * frac).clamp(0.0, max));
+    if (frac > 0 && tries < 4) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scroll.hasClients) return;
+        if (_scroll.position.maxScrollExtent != max) {
+          _jumpScrollTo(frac, tries + 1);
+        }
+      });
+    }
+  }
+
+  static const _pageTop = 28.0;
+  static const _pageBottom = 40.0;
+
+  Widget _pagedView(BoxConstraints c) {
+    final top = MediaQuery.paddingOf(context).top + _pageTop;
+    final w = c.maxWidth - ns.sidePadding * 2;
+    final h = c.maxHeight - top - _pageBottom;
+    final scaler = MediaQuery.textScalerOf(context);
+    final key = '${book.path}|$chapter|${w.round()}|${h.round()}|'
+        '${ns.fontSize}|${ns.lineHeight}|${ns.paragraphGap}|${scaler.scale(10)}';
+    if (key != _pagesKey) {
+      final keep = _pendingOffset ?? (_pages.isEmpty ? 0.0 : offset);
+      _pendingOffset = null;
+      _pagesKey = key;
+      _pages = paginate(
+        _ch.paragraphs,
+        style: ns.textStyle(),
+        width: w,
+        // 글꼴 반올림 오차로 넘치지 않게 조금 여유
+        height: h - 4,
+        paragraphGap: ns.paragraphGap,
+        title: _ch.title,
+        titleStyle: _titleStyle,
+        textScaler: scaler,
+      );
+      page = _pages.length <= 1 ? 0 : (keep * (_pages.length - 1)).round();
+      _pager?.dispose();
+      _pager = PageController(initialPage: page);
+    }
+    final style = ns.textStyle();
+    final gap = ns.fontSize * ns.paragraphGap;
+    return Stack(children: [
+      PageView.builder(
+        key: ValueKey(_pagesKey),
+        controller: _pager,
+        itemCount: _pages.length,
+        onPageChanged: (i) {
+          setState(() => page = i);
+          _report();
+        },
+        itemBuilder: (_, i) => ClipRect(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+                ns.sidePadding, top, ns.sidePadding, _pageBottom),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (k, seg) in _pages[i].indexed)
+                  if (seg.isTitle)
+                    Padding(
+                      padding: EdgeInsets.only(bottom: ns.fontSize * 1.2),
+                      child: Text(seg.text, style: _titleStyle),
+                    )
+                  else
+                    Padding(
+                      padding: EdgeInsets.only(
+                          top: k == 0 || seg.continued ? 0 : gap),
+                      child: Text(seg.text, style: style),
+                    ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        left: 0,
+        right: 0,
+        bottom: 12,
+        child: IgnorePointer(
+          child: Text(
+            '${page + 1} / ${_pages.length}',
+            key: const Key('novel-page-number'),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                fontSize: 12, color: ns.theme.text.withValues(alpha: 0.5)),
+          ),
+        ),
+      ),
+    ]);
+  }
+
+  PreferredSizeWidget _appBar() {
+    final marked = widget.isBookmarked?.call(book) ?? false;
+    return AppBar(
+      backgroundColor: ns.theme.background.withValues(alpha: 0.96),
+      foregroundColor: ns.theme.text,
+      leading: IconButton(
+        key: const Key('novel-close'),
+        tooltip: widget.closeLabel,
+        icon: const Icon(Icons.arrow_circle_left_outlined),
+        onPressed: () => Navigator.of(context).maybePop(),
+      ),
+      titleSpacing: 0,
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(book.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 16)),
+          Text(_ch.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 12, color: ns.theme.text.withValues(alpha: 0.7))),
+        ],
+      ),
+      actions: [
+        if (chapterCount > 1)
+          IconButton(
+            key: const Key('novel-toc'),
+            tooltip: '목차',
+            icon: const Icon(Icons.format_list_bulleted_rounded),
+            onPressed: showToc,
+          ),
+        if (widget.onToggleBookmark != null)
+          IconButton(
+            key: const Key('novel-bookmark'),
+            tooltip: marked ? '북마크 빼기' : '북마크',
+            icon: Icon(marked
+                ? Icons.bookmark_rounded
+                : Icons.bookmark_border_rounded),
+            onPressed: _toggleBookmark,
+          ),
+        IconButton(
+          key: const Key('novel-settings'),
+          tooltip: '보기 설정',
+          icon: const Icon(Icons.text_fields_rounded),
+          onPressed: showSettings,
+        ),
+      ],
+    );
+  }
+
+  Widget _bottomBar() {
+    final canPrev = chapter > 0 || (widget.source?.canLoad(-1) ?? false);
+    final canNext =
+        chapter < chapterCount - 1 || (widget.source?.canLoad(1) ?? false);
+    final fg = ns.theme.text;
+    return Material(
+      color: ns.theme.background.withValues(alpha: 0.96),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(children: [
+            IconButton(
+              key: const Key('novel-prev-chapter'),
+              tooltip: '이전 화',
+              color: fg,
+              onPressed: canPrev ? () => goChapter(chapter - 1) : null,
+              icon: const Icon(Icons.skip_previous_rounded),
+            ),
+            Expanded(
+              child: Text(
+                chapterCount > 1
+                    ? '${chapter + 1} / $chapterCount 화'
+                    : (widget.source != null ? '웹소설 리더' : ''),
+                key: const Key('novel-chapter-position'),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: fg),
+              ),
+            ),
+            if (widget.source != null)
+              TextButton.icon(
+                key: const Key('novel-back-to-web'),
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: Icon(Icons.public_rounded, color: fg, size: 18),
+                label: Text(widget.closeLabel, style: TextStyle(color: fg)),
+              ),
+            IconButton(
+              key: const Key('novel-next-chapter-bar'),
+              tooltip: '다음 화',
+              color: fg,
+              onPressed: canNext ? () => goChapter(chapter + 1) : null,
+              icon: const Icon(Icons.skip_next_rounded),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Future<void> showToc() async {
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SizedBox(
+        height: MediaQuery.sizeOf(ctx).height * 0.7,
+        child: ListView.builder(
+          itemCount: chapterCount,
+          // 지금 읽는 화가 보이게 조금 내려서 시작
+          controller: ScrollController(
+              initialScrollOffset: (chapter - 3).clamp(0, chapterCount) * 48.0),
+          itemExtent: 48,
+          itemBuilder: (_, i) => ListTile(
+            dense: true,
+            selected: i == chapter,
+            title: Text(book.chapters[i].title,
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+            trailing: i == chapter ? const Icon(Icons.chevron_left) : null,
+            onTap: () => Navigator.pop(ctx, i),
+          ),
+        ),
+      ),
+    );
+    if (picked != null && picked != chapter) goChapter(picked);
+  }
+
+  Future<void> showSettings() => showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (ctx) => const NovelSettingsSheet(),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return KeepScreenOn(
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowRight): next,
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): prev,
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () => _nudge(1),
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () => _nudge(-1),
+          const SingleActivator(LogicalKeyboardKey.pageDown): () => _screen(1),
+          const SingleActivator(LogicalKeyboardKey.space): () => _screen(1),
+          const SingleActivator(LogicalKeyboardKey.pageUp): () => _screen(-1),
+          const SingleActivator(LogicalKeyboardKey.space, shift: true): () =>
+              _screen(-1),
+          const SingleActivator(LogicalKeyboardKey.home): () => _edge(false),
+          const SingleActivator(LogicalKeyboardKey.end): () => _edge(true),
+          const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
+              goChapter(chapter - 1),
+          const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
+              goChapter(chapter + 1),
+          const SingleActivator(LogicalKeyboardKey.keyP): () =>
+              goChapter(chapter - 1),
+          const SingleActivator(LogicalKeyboardKey.keyN): () =>
+              goChapter(chapter + 1),
+          const SingleActivator(LogicalKeyboardKey.equal): () => _bumpFont(1),
+          const SingleActivator(LogicalKeyboardKey.add): () => _bumpFont(1),
+          const SingleActivator(LogicalKeyboardKey.minus): () => _bumpFont(-1),
+          const SingleActivator(LogicalKeyboardKey.keyC): showToc,
+          const SingleActivator(LogicalKeyboardKey.keyB): _toggleBookmark,
+          const SingleActivator(LogicalKeyboardKey.keyV): _toggleFlow,
+          const SingleActivator(LogicalKeyboardKey.keyT): _cycleTheme,
+          const SingleActivator(LogicalKeyboardKey.keyM): _toggleMenu,
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              Navigator.of(context).maybePop(),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            backgroundColor: ns.theme.background,
+            extendBodyBehindAppBar: true,
+            appBar: _ui ? _appBar() : null,
+            bottomNavigationBar: _ui ? _bottomBar() : null,
+            body: LayoutBuilder(builder: (_, c) {
+              final content = _paged ? _pagedView(c) : _scrollView();
+              return Stack(children: [
+                Positioned.fill(
+                  child: Listener(
+                    onPointerSignal: _onPointerSignal,
+                    onPointerDown: _onPointerDown,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTapUp: (d) => _onTapUp(d, c.biggest),
+                      child: SelectionContainer.disabled(child: content),
+                    ),
+                  ),
+                ),
+                const Positioned.fill(child: NightFilterOverlay()),
+                if (_loading)
+                  const Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: LinearProgressIndicator(),
+                  ),
+              ]);
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 글자 크기 · 줄 간격 · 여백 · 배경 · 넘김 방식
+class NovelSettingsSheet extends StatelessWidget {
+  const NovelSettingsSheet({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ns = NovelSettings.instance;
+    return ListenableBuilder(
+      listenable: ns,
+      builder: (context, _) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          children: [
+            _slider('글자 크기', '${ns.fontSize.round()}', ns.fontSize, 14, 32, 18,
+                (v) => ns.update((s) => s.fontSize = v.roundToDouble()),
+                key: 'novel-font-size'),
+            _slider('줄 간격', ns.lineHeight.toStringAsFixed(1), ns.lineHeight,
+                1.2, 2.4, 12, (v) => ns.update((s) => s.lineHeight = v)),
+            _slider('좌우 여백', '${ns.sidePadding.round()}', ns.sidePadding, 8, 64,
+                14, (v) => ns.update((s) => s.sidePadding = v.roundToDouble())),
+            _slider(
+                '문단 간격',
+                ns.paragraphGap.toStringAsFixed(1),
+                ns.paragraphGap,
+                0,
+                1.5,
+                15,
+                (v) => ns.update((s) => s.paragraphGap = v)),
+            const SizedBox(height: 8),
+            const Text('배경'),
+            const SizedBox(height: 6),
+            Row(children: [
+              for (final t in NovelTheme.values)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: InkWell(
+                      key: Key('novel-theme-${t.name}'),
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => ns.update((s) => s.theme = t),
+                      child: Container(
+                        height: 44,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: t.background,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            width: ns.theme == t ? 2.5 : 1,
+                            color: ns.theme == t
+                                ? Theme.of(context).colorScheme.primary
+                                : Colors.grey,
+                          ),
+                        ),
+                        child: Text(t.label, style: TextStyle(color: t.text)),
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
+            const SizedBox(height: 16),
+            SegmentedButton<NovelFlow>(
+              segments: [
+                for (final f in NovelFlow.values)
+                  ButtonSegment(
+                    value: f,
+                    label: Text(f.label),
+                    icon: Icon(f == NovelFlow.scroll
+                        ? Icons.swap_vert_rounded
+                        : Icons.swap_horiz_rounded),
+                  ),
+              ],
+              selected: {ns.flow},
+              onSelectionChanged: (v) => ns.update((s) => s.flow = v.first),
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.tune_rounded),
+              title: const Text('눈 보호 · 화면 켜짐'),
+              subtitle: const Text('어둡게 · 따뜻한 색 · 화면 꺼짐 방지'),
+              onTap: () => showQuickAssistSheet(context),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _slider(String label, String value, double v, double min, double max,
+          int divisions, ValueChanged<double> onChanged,
+          {String? key}) =>
+      Row(children: [
+        SizedBox(width: 72, child: Text(label)),
+        Expanded(
+          child: Slider(
+            key: key == null ? null : Key(key),
+            value: v.clamp(min, max),
+            min: min,
+            max: max,
+            divisions: divisions,
+            label: value,
+            onChanged: onChanged,
+          ),
+        ),
+        SizedBox(width: 36, child: Text(value, textAlign: TextAlign.end)),
+      ]);
+}

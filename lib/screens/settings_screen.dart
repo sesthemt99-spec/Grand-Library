@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../novel/novel_reader_screen.dart';
+import '../novel/novel_settings.dart';
 import '../reader/library_store.dart';
 
 import '../reader/reader_settings.dart';
@@ -138,6 +140,27 @@ class SettingsScreen extends StatelessWidget {
               divisions: 12,
               onChanged: (v) => s.update((s) => s.maxZoom = v),
             ),
+          ),
+          const _Header('소설 리더 (TXT · EPUB · 웹소설 리더 모드)'),
+          ListenableBuilder(
+            listenable: NovelSettings.instance,
+            builder: (context, _) {
+              final n = NovelSettings.instance;
+              return ListTile(
+                key: const Key('settings-novel'),
+                leading: const Icon(Icons.auto_stories_outlined),
+                title: const Text('글자 · 줄 간격 · 여백 · 배경 · 넘김 방식'),
+                subtitle: Text('${n.fontSize.round()}pt · 줄 간격 '
+                    '${n.lineHeight.toStringAsFixed(1)} · ${n.theme.label} · '
+                    '${n.flow.label}'),
+                onTap: () => showModalBottomSheet(
+                  context: context,
+                  isScrollControlled: true,
+                  showDragHandle: true,
+                  builder: (_) => const NovelSettingsSheet(),
+                ),
+              );
+            },
           ),
           const _Header('가로 2쪽 보기 (이미지 뷰어 페이지 모드)'),
           ListTile(

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
+import '../novel/novel_book.dart';
 import '../reader/library_screen.dart';
 import '../reader/library_store.dart';
 import '../reader/reader_settings.dart';
@@ -469,7 +470,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
       progress = [
         '내 파일',
         if (b.pageCount > 0)
-          '${lastPage + 1}/${b.pageCount}쪽 · ${((lastPage + 1) * 100 / b.pageCount).round()}%',
+          '${lastPage + 1}/${b.pageCount}${NovelBook.isNovelPath(b.path) ? '화' : '쪽'} · ${((lastPage + 1) * 100 / b.pageCount).round()}%',
         if (!b.exists) '파일 없음',
         _ago(b.lastReadAt),
       ].where((s) => s.isNotEmpty).join(' · ');

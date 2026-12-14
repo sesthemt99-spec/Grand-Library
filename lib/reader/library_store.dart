@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models.dart';
+import '../novel/novel_book.dart';
 import 'local_book.dart';
 import 'reader_settings.dart';
 
@@ -392,6 +393,10 @@ class LibraryStore extends ChangeNotifier {
 
   static Future<Uint8List?> _readCover(String path) async {
     try {
+      // 소설: EPUB은 책에 든 표지, TXT는 표지 없음(아이콘)
+      final ext = p.extension(path).toLowerCase();
+      if (ext == '.txt') return null;
+      if (ext == '.epub') return epubCoverFromFile(path);
       if (FileSystemEntity.isDirectorySync(path)) {
         final files = Directory(path)
             .listSync()
