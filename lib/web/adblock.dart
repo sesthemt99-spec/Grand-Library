@@ -15,6 +15,7 @@ library;
 import 'dart:convert';
 
 import 'url_utils.dart';
+import 'security_check.dart';
 
 enum BypassLevel {
   off('끄기', '우회 안 함'),
@@ -184,7 +185,12 @@ bool shouldBlockDialog({
 /// 화면 위·아래 가장자리의 메뉴 막대는 건드리지 않아요.
 /// [aggressive]: 메뉴에서 '지금 팝업 치우기'를 누른 경우. 광고 신호가 없어도 가운데 레이어를 숨겨요.
 /// 결과로 숨긴 개수를 돌려줘요.
-String popupCleanerJs({bool aggressive = false, bool watch = false}) => '''
+String popupCleanerJs({bool aggressive = false, bool watch = false}) =>
+    // 보안 확인 화면 · iframe에서는 아무것도 하지 않아요
+    skipOnSecurityCheck(
+        _popupCleanerCore(aggressive: aggressive, watch: watch));
+
+String _popupCleanerCore({required bool aggressive, required bool watch}) => '''
 (function(aggr, watch){
   function base(h){ var p = (h || '').toLowerCase().split('.');
     if (p.length > 2 && p[p.length-1].length === 2 &&
@@ -195,7 +201,10 @@ String popupCleanerJs({bool aggressive = false, bool watch = false}) => '''
   function hostOf(u){ try { return new URL(u, location.href).hostname; } catch(e){ return ''; } }
   function foreign(u){ var h = hostOf(u); return !h || base(h) !== here; }
   function broken(g){ return g.complete && g.naturalWidth === 0 && (g.currentSrc || g.getAttribute('src')); }
+  var SEC = ${_jsString(securityWidgetSelector)};
   function signal(el){
+    // 보안 확인 위젯(Turnstile · reCAPTCHA · hCaptcha)은 절대 숨기지 않음
+    if (el.matches && (el.matches(SEC) || (el.querySelector && el.querySelector(SEC)))) return -1;
     // 실제 입력칸(아이디 · 비밀번호 · 검색 등)이 있는 창은 사이트 기능이라 건드리지 않음.
     // 버튼만 든 form(예: <form method=dialog>)은 입력칸으로 보지 않아요.
     if (el.querySelector && el.querySelector('input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]),textarea,select,[contenteditable=true]')) return -1;
@@ -300,7 +309,11 @@ String popupCleanerJs({bool aggressive = false, bool watch = false}) => '''
 /// 페이지 안에서 alert · confirm · prompt 자체를 막는 스크립트 (모든 프레임, 문서 시작 시).
 /// 네이티브 처리기(onJsConfirm 등)가 1차로 막고, 이건 2차 방어예요.
 /// [block]이 false면 원래 함수로 되돌려요 ('이 페이지 허용', 모드 변경 시).
-String dialogGuardJs({required bool block}) => '''
+String dialogGuardJs({required bool block}) =>
+    // 보안 확인 화면 · iframe에서는 내장 함수를 바꾸지 않아요 (자동화로 보일 수 있어서)
+    skipOnSecurityCheck(_dialogGuardCore(block: block));
+
+String _dialogGuardCore({required bool block}) => '''
 (function(block){
   try {
     if (!window.__toonhubDlg) window.__toonhubDlg = {
@@ -498,6 +511,8 @@ class AdBlockConfig {
 /// 이 주소가 막을 대상인지. 막으면 이유(맞은 도메인/키워드), 아니면 null.
 String? blockReason(String url, BlockPolicy p) {
   if (!p.active) return null;
+  // 보안 확인(Cloudflare · reCAPTCHA · hCaptcha) 주소는 막지 않아요
+  if (isSecurityCheckUrl(url)) return null;
   final u = Uri.tryParse(url);
   if (u == null) return null;
   final host = u.host.toLowerCase();
@@ -516,14 +531,17 @@ String? blockReason(String url, BlockPolicy p) {
 /// 웹뷰 콘텐츠 차단기용 정규식 (도메인 → 호스트 일치, 키워드 → 주소 포함)
 List<String> contentBlockerFilters(BlockPolicy p) {
   if (!p.active) return const [];
+  // 안드로이드 웹뷰는 규칙을 주소 '전체'와 비교해요(Java matches()). 그래서 도메인 규칙도
+  // 주소 끝까지 덮어야 하고(예전엔 경로가 붙은 주소를 못 막았어요), 보안 확인 주소는
+  // 앞에 붙인 예외(부정 전방탐색)로 어떤 규칙에도 걸리지 않게 해요.
   return [
     for (final b in p.blocks)
       if (b.contains('.'))
-        r'^[a-z]+://([^/?#]*\.)?' +
+        exemptSecurityChecks(r'^[a-z]+://([^/?#]*\.)?' +
             RegExp.escape(b.toLowerCase()) +
-            r'([:/?#]|$)'
+            r'([:/?#].*)?$')
       else if (b.length >= 3)
-        '.*${RegExp.escape(b.toLowerCase())}.*'
+        exemptSecurityChecks('.*${RegExp.escape(b.toLowerCase())}.*')
   ];
 }
 
@@ -557,6 +575,8 @@ NavVerdict decideNavigation({
   if (!_webSchemes.contains(u.scheme)) {
     return hasGesture == true ? NavVerdict.allow : NavVerdict.blockAppLink;
   }
+  // 보안 확인(Cloudflare 등)으로 가는 이동 · 리다이렉트는 막지 않아요
+  if (isSecurityCheckUrl(url)) return NavVerdict.allow;
   if (blockReason(url, policy) != null) return NavVerdict.block;
   if (policy.strong &&
       hasGesture != true &&
@@ -583,6 +603,7 @@ PopupVerdict decidePopup({
   required BlockPolicy policy,
 }) {
   if (!policy.active) return PopupVerdict.openHere;
+  if (isSecurityCheckUrl(url)) return PopupVerdict.openHere;
   if (blockReason(url, policy) != null) return PopupVerdict.block;
   if (hasGesture == false) return PopupVerdict.block;
   if (policy.strong && currentUrl.isNotEmpty && !sameSite(currentUrl, url)) {
@@ -617,7 +638,8 @@ String cosmeticCss(BlockPolicy p) {
   return [
     for (final s in p.selectors)
       if (s.trim().isNotEmpty && !s.contains('{') && !s.contains('}'))
-        '${s.trim()} { display: none !important; }'
+        // 보안 확인 위젯(Turnstile 등)과 그 조상은 우리 규칙에서 빼요 (keepSecurityWidgetsJs가 표시)
+        '${exceptKept(s.trim())} { display: none !important; }',
   ].join('\n');
 }
 
@@ -669,13 +691,14 @@ String adblockPageJs(BlockPolicy p) {
           // 가운데 광고 팝업 레이어 치우기 + 늦게 뜨는 것도 지켜보기
           '  ${popupCleanerJs(watch: true)};\n'
       : '';
-  return '''
+  return skipOnSecurityCheck('''
 (function(){
   var id = "__toonhub_adblock";
   var st = document.getElementById(id);
   if (!st) { st = document.createElement("style"); st.id = id;
     (document.head || document.documentElement).appendChild(st); }
   st.textContent = ${_jsString(css)};
+$keepSecurityWidgetsJs
 $strong})()
-''';
+''');
 }

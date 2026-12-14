@@ -22,6 +22,7 @@ import '../web/adblock.dart';
 import '../web/adblock_store.dart';
 import '../web/history_nav.dart';
 import '../web/novel_extract.dart';
+import '../web/security_check.dart';
 import '../web/url_utils.dart';
 import '../web/web_page_turn.dart';
 
@@ -303,6 +304,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   /// 이어보기·기록 저장 (로그인 콜백, 다른 도메인 주소는 저장하지 않음)
   void _record() {
+    // 'Just a moment…' 같은 보안 확인 화면은 기록 · 이어보기에 남기지 않아요
+    if (_securityCheck || looksLikeSecurityCheckTitle(_title)) return;
     if (isResumableUrl(widget.site.url, _url) &&
         !_skipKeys.contains(historyKey(_url))) {
       store.recordVisit(widget.site.id, _title, _url);
@@ -612,7 +615,168 @@ class _ViewerScreenState extends State<ViewerScreen> {
   static const _adblockGroup = 'toonhub-adblock';
 
   BlockPolicy _policyFor(String url) => AdBlockStore.instance.policyFor(url,
-      bypassOnce: _bypassKey != null && _bypassKey == historyKey(url));
+      bypassOnce: (_bypassKey != null && _bypassKey == historyKey(url)) ||
+          _relaxed(url));
+
+  // ---------- 보안 확인 (Cloudflare Turnstile 등) ----------
+  /// 보안 확인 화면이 뜬 사이트 (이번 앱 실행 동안). 이 사이트에서는 광고 차단 ·
+  /// 리다이렉트 막기 · 주입 스크립트를 쉬고, PC 보기의 꾸민 UA 대신 웹뷰 기본 UA를 써서
+  /// 사용자가 확인을 직접 통과할 수 있게 비켜 줘요. (확인 자체를 건너뛰지는 않아요)
+  static final Set<String> _securitySites = {};
+  static final _securityLoops = SecurityLoopCounter();
+  static final Set<String> _securityReloaded = {};
+  bool _securityCheck = false; // 지금 화면이 보안 확인 중
+  bool _securityBannerClosed = false;
+  int _securityRepeats = 0;
+
+  static String _siteOf(String url) =>
+      baseDomain(Uri.tryParse(url)?.host ?? '');
+  bool _relaxed(String url) {
+    final site = _siteOf(url);
+    return site.isNotEmpty && _securitySites.contains(site);
+  }
+
+  bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  /// 이 주소에 쓸 UA. PC 보기는 안드로이드에서만 '데스크톱 사이트' UA로 바꾸고
+  /// (애플 기기는 preferredContentMode로), 보안 확인이 뜬 사이트는 기본 UA 그대로.
+  String _userAgentFor(String url) =>
+      _desktop && _isAndroid && !_relaxed(url) ? (_desktopUA ?? '') : '';
+
+  /// 보안 확인 화면을 봤을 때: 끼어드는 것을 쉬고, 필요하면 한 번만 새로 열기
+  Future<void> _onSecurityCheckSeen() async {
+    final site = _siteOf(_url);
+    if (site.isEmpty) return;
+    final first = !_securityCheck;
+    if (first) {
+      _securityRepeats =
+          _securityLoops.hit(site, DateTime.now().millisecondsSinceEpoch);
+      _log('보안 확인 화면: $site (${_securityRepeats}번째)');
+    }
+    if (mounted) {
+      setState(() {
+        _securityCheck = true;
+        if (first && _securityRepeats >= 3) _securityBannerClosed = false;
+      });
+    }
+    if (_securitySites.contains(site)) return;
+    // 지금 페이지에 끼어든 것이 있었는지 (문서 시작에 넣는 알림창 막기 · 꾸민 UA)
+    final interfered = _guardDialogs(_url) || _userAgentFor(_url).isNotEmpty;
+    _securitySites.add(site);
+    _appliedSig = null;
+    await _applyPolicy(_url);
+    final c = _c;
+    if (c == null) return;
+    try {
+      final st = await c.getSettings();
+      if (st != null && (st.userAgent ?? '').isNotEmpty) {
+        st.userAgent = ''; // 웹뷰 기본 UA (기기 정보와 어긋나지 않게)
+        await c.setSettings(settings: st);
+      }
+    } catch (_) {}
+    if (interfered && _securityReloaded.add(site)) {
+      _log('보안 확인을 위해 차단 · 꾸민 UA 없이 한 번 다시 열어요: $site');
+      await c.reload();
+    }
+  }
+
+  void _onSecurityPassed() {
+    if (!_securityCheck) return;
+    _securityLoops.clear(_siteOf(_url));
+    _log('보안 확인 통과: ${_siteOf(_url)}');
+    if (mounted) setState(() => _securityCheck = false);
+  }
+
+  /// 페이지가 다 열렸을 때 보안 확인 화면인지 (제목 · 챌린지 표시 요소)
+  Future<void> _checkSecurity(InAppWebViewController c) async {
+    var hit = looksLikeSecurityCheckTitle(_title) || isSecurityCheckUrl(_url);
+    if (!hit) {
+      try {
+        hit = await c.evaluateJavascript(source: securityCheckJsExpr) == true;
+      } catch (_) {}
+    }
+    if (hit) {
+      await _onSecurityCheckSeen();
+    } else {
+      _onSecurityPassed();
+    }
+  }
+
+  Future<void> _openExternal() async {
+    final url = cleanSecurityParams(_url);
+    try {
+      final ok =
+          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      if (!ok) _toast('외부 브라우저를 열지 못했어요.');
+    } catch (_) {
+      _toast('외부 브라우저를 열지 못했어요.');
+    }
+  }
+
+  /// 보안 확인 중 안내: 기다리기 · 다시 시도 · 외부 브라우저로 열기
+  Widget _securityBanner() {
+    final looping = _securityRepeats >= 3;
+    final cs = Theme.of(context).colorScheme;
+    return Positioned(
+      left: 12,
+      right: 12,
+      bottom: 16,
+      child: SafeArea(
+        child: Material(
+          key: const Key('security-banner'),
+          elevation: 6,
+          borderRadius: BorderRadius.circular(14),
+          color: looping ? cs.errorContainer : cs.surfaceContainerHigh,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 4, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(children: [
+                  Icon(Icons.verified_user_outlined,
+                      color: looping ? cs.onErrorContainer : cs.primary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      looping
+                          ? '보안 확인이 계속 반복돼요 ($_securityRepeats번). '
+                              '외부 브라우저(Chrome)에서 열면 바로 될 수 있어요.'
+                          : '사이트 보안 확인 중이에요. 확인 상자가 보이면 눌러 주세요. '
+                              '계속 반복되면 외부 브라우저로 열어 보세요.',
+                      style: TextStyle(
+                          color: looping ? cs.onErrorContainer : null),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '닫기',
+                    icon: const Icon(Icons.close),
+                    onPressed: () =>
+                        setState(() => _securityBannerClosed = true),
+                  ),
+                ]),
+                Wrap(alignment: WrapAlignment.end, spacing: 4, children: [
+                  TextButton.icon(
+                    key: const Key('security-retry'),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('다시 시도'),
+                    onPressed: () => _c?.reload(),
+                  ),
+                  FilledButton.icon(
+                    key: const Key('security-open-external'),
+                    icon: const Icon(Icons.open_in_browser),
+                    label: const Text('외부 브라우저로 열기'),
+                    onPressed: _openExternal,
+                  ),
+                ]),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   List<ContentBlocker> _blockersFor(BlockPolicy p) => [
         for (final f in contentBlockerFilters(p))
@@ -625,6 +789,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   /// 페이지 주소에 맞게 웹뷰의 차단 목록 · 넣을 스크립트를 바꿔요 (바뀐 경우만)
   /// 이 페이지에서 alert · confirm · prompt를 페이지 안에서부터 막을지
   bool _guardDialogs(String url) =>
+      !_relaxed(url) &&
       _dialogAllowKey != historyKey(url) &&
       pageBlocksAllDialogs(
           _policyFor(url), AdBlockStore.instance.config.dialogMode,
@@ -733,6 +898,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
       _dialogAllowKey = null;
     }
     if (historyKey(s) != historyKey(_url)) _dialogGuard.reset();
+    // 보안 확인 주소 · 보안 확인이 뜬 사이트는 막지 않고 그대로 열어요
+    if (isSecurityCheckUrl(s) || _relaxed(s)) {
+      await _applyPolicy(s);
+      return;
+    }
     final key = historyKey(s);
     if (key == _allowOnceKey) {
       _allowOnceKey = null;
@@ -997,6 +1167,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
       InAppWebViewController c, NavigationAction action) async {
     final uri = action.request.url;
     if (uri == null) return NavigationActionPolicy.ALLOW;
+    // 보안 확인(Cloudflare · reCAPTCHA · hCaptcha)의 요청 · 리다이렉트 · iframe, 그리고
+    // 보안 확인 화면에서 일어나는 이동은 그대로 통과 (되돌이 · 광고 이동 막기가 끼지 않게)
+    if (_webSchemes.contains(uri.scheme) &&
+        (isSecurityCheckUrl(uri.toString()) ||
+            _securityCheck ||
+            (!action.isForMainFrame && _relaxed(_url)))) {
+      return NavigationActionPolicy.ALLOW;
+    }
     // 지금 페이지가 열리자마자 사용자 조작 없이 다른 주소로 넘어가면
     // 지금 페이지는 '거쳐 가는 페이지' → 뒤로 갈 때 건너뛰고 이어보기에도 안 남김
     final since = _loadStoppedAt == null
@@ -1116,6 +1294,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
         uri.toString().isEmpty ||
         uri.scheme == 'about' ||
         uri.scheme == 'javascript') {
+      return false;
+    }
+    // 보안 확인 위젯이 여는 새 창(개인정보 · 도움말 링크)은 확인 화면을 덮지 않게 바깥 브라우저로
+    if (isSecurityCheckUrl(uri.toString())) {
+      if (!await _tryLaunch(uri.toString())) {
+        await c.loadUrl(urlRequest: URLRequest(url: uri));
+      }
       return false;
     }
     // 광고 차단: 광고 · 누르지 않은 새 창은 막고, (강화) 다른 사이트 새 창은 묻기
@@ -1341,8 +1526,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
         source: source,
         closeLabel: '원본 웹페이지',
         isBookmarked: (b) => store.isBookmarked(b.path),
-        onToggleBookmark: (b) => store.toggleBookmark(
-            widget.site.id, source.bookmarkTitle, b.path),
+        onToggleBookmark: (b) =>
+            store.toggleBookmark(widget.site.id, source.bookmarkTitle, b.path),
       ),
     ));
     if (!mounted) return;
@@ -1373,10 +1558,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
               .showSnackBar(const SnackBar(content: Text('주소를 복사했어요.')));
         }
       case 'external':
-        try {
-          await launchUrl(Uri.parse(_url),
-              mode: LaunchMode.externalApplication);
-        } catch (_) {}
+        await _openExternal();
       case 'desktop':
         _toggleDesktop();
       case 'auto':
@@ -1513,7 +1695,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
         PopupMenuItem(value: 'top', child: Text('맨 위로')),
         PopupMenuItem(value: 'home', child: Text('서비스 첫 화면')),
         PopupMenuItem(value: 'copy', child: Text('주소 복사')),
-        PopupMenuItem(value: 'external', child: Text('브라우저로 열기')),
+        PopupMenuItem(
+          value: 'external',
+          child: Row(children: [
+            const Expanded(child: Text('외부 브라우저(Chrome)로 열기')),
+            if (_securityCheck)
+              const Icon(Icons.verified_user_outlined, size: 18),
+          ]),
+        ),
       ],
     );
   }
@@ -1564,7 +1753,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
             body: Stack(children: [
               // PC 보기는 PC용 UA가 준비된 뒤에 열어야 모바일 주소로 갔다가
               // 다시 바뀌는 일(잘못된 리다이렉트)이 없어요.
-              if (_desktop && _desktopUA == null)
+              if (_desktop && _isAndroid && _desktopUA == null)
                 const Center(child: CircularProgressIndicator())
               else
                 Listener(
@@ -1576,14 +1765,20 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     initialSettings: InAppWebViewSettings(
                       // 첫 페이지부터 광고 · 트래커 요청 차단
                       contentBlockers: _blockersFor(_policyFor(_startUrl)),
-                      userAgent: _desktop ? (_desktopUA ?? '') : '',
+                      // 꾸민 UA는 안드로이드 PC 보기에서만 (기기 정보와 어긋나지 않는 모양),
+                      // 보안 확인이 뜬 사이트는 웹뷰 기본 UA
+                      userAgent: _userAgentFor(_startUrl),
                       preferredContentMode: _desktop
                           ? UserPreferredContentMode.DESKTOP
                           : UserPreferredContentMode.RECOMMENDED,
                       javaScriptEnabled: true,
                       domStorageEnabled: true,
                       databaseEnabled: true,
+                      // 보안 확인(Turnstile)은 다른 도메인 iframe의 쿠키 · 저장소를 써요
                       thirdPartyCookiesEnabled: true,
+                      sharedCookiesEnabled: true,
+                      cacheEnabled: true,
+                      incognito: false,
                       useShouldOverrideUrlLoading: true,
                       supportZoom: true,
                       builtInZoomControls: true,
@@ -1602,7 +1797,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     ),
                     initialUserScripts: UnmodifiableListView([
                       UserScript(
-                        source: _tapZoneJs,
+                        source: skipOnSecurityCheck(_tapZoneJs),
                         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
                       ),
                       // 첫 페이지부터 광고 차단 · 알림창 막기 (설정은 뒤에서 바뀌면 다시 적용)
@@ -1626,6 +1821,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     onTitleChanged: (c, t) {
                       if (t == null) return;
                       setState(() => _title = t);
+                      if (looksLikeSecurityCheckTitle(t)) {
+                        _onSecurityCheckSeen();
+                        return;
+                      }
                       _record();
                     },
                     onUpdateVisitedHistory: (c, url, _) {
@@ -1659,6 +1858,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                       if (url != null) {
                         _url = url.toString();
                         if (t != null) _title = t;
+                        await _checkSecurity(c); // 보안 확인 화면인지 먼저
                         _record();
                       }
                       _refreshNav();
@@ -1666,7 +1866,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
                       if (wait != null && !wait.isCompleted) {
                         wait.complete(url?.toString());
                       }
-                      if (_novelDetected) setState(() => _novelDetected = false);
+                      if (_novelDetected)
+                        setState(() => _novelDetected = false);
                       _scheduleNovelDetect();
                     },
                   ),
@@ -1674,6 +1875,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
               const Positioned.fill(child: NightFilterOverlay()),
               if (_autoScroll != null) _autoScrollPill(),
               if (_turnTimer != null) _autoTurnPill(),
+              if (_securityCheck && !_securityBannerClosed) _securityBanner(),
               if (_novelDetected &&
                   !_inNovelReader &&
                   _autoScroll == null &&
