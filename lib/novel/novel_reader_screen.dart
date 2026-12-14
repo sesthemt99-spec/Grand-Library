@@ -207,7 +207,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
 
   /// 좌우 페이지: 넘김 효과(설정)로 [to]쪽까지. [page]는 바로 목표로 바꿔 두므로
   /// 애니메이션 중에 또 눌러도 한 칸씩 정확히 더 가요.
-  void _turnTo(int to) {
+  void _turnTo(int to, {double? velocity}) {
     final t = _turner;
     if (t == null || _pages.isEmpty) return;
     // 펼침이면 그 쪽이 든 펼침의 첫 쪽으로 (PageView는 펼침 단위)
@@ -215,7 +215,8 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
     to = _firstOf(unit);
     if (to == page && !t.busy) return;
     setState(() => page = to);
-    t.go(unit, effectFor(context, ns.pageEffect), count: _unitCount);
+    t.go(unit, effectFor(context, ns.pageEffect),
+        count: _unitCount, velocity: velocity);
     _report();
   }
 
@@ -233,26 +234,28 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
   /// 한 번에 넘길 쪽 수 (설정: 1장 / 2장)
   int get _step => ns.twoPageTurn ? 2 : 1;
 
-  /// 손가락으로 밀어 넘긴 경우: PageView는 한 쪽만 움직이므로,
-  /// 2장씩 넘기기면 멈춘 뒤 같은 방향으로 한 쪽 더 (넘김 효과로) 이어 가요.
+  /// 손가락으로 밀어 넘긴 경우: PageView는 한 쪽만 움직이므로, 2장씩 넘기기면
+  /// 손을 뗀 그 순간 목표를 한 쪽 더 뒤로 바꿔서, 멈췄다 다시 가지 않고
+  /// 손가락 속도 그대로 두 쪽을 한 번에 이어 넘어가요.
   int? _dragFrom;
   void _twoPageDrag(ScrollNotification n) {
-    if (_spread) return; // 펼침은 한 번 밀면 이미 두 쪽(한 펼침)
     if (n is ScrollStartNotification && n.dragDetails != null) {
       _dragFrom = page;
-      return;
     }
-    if (n is! ScrollEndNotification || _dragFrom == null) return;
-    final from = _dragFrom!;
+  }
+
+  /// PageTurner가 알려 주는 '손 뗀 순간' (쪽 위치 · 속도 px/s)
+  void _onRelease(double pos, double velocity) {
+    final from = _dragFrom;
     _dragFrom = null;
     final pager = _pager;
-    if (!ns.twoPageTurn || pager == null || !pager.hasClients) return;
-    final landed = (pager.page ?? from.toDouble()).round();
+    if (from == null || _spread || !ns.twoPageTurn || !mounted) return;
+    if (pager == null || !pager.hasClients) return;
+    final tol = pager.position.physics.toleranceFor(pager.position).velocity;
+    final landed = predictLanding(pos, velocity, tolerance: tol);
     final dir = landed - from;
-    if (dir.abs() != 1) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !(_turner?.busy ?? true)) _turnTo(landed + dir);
-    });
+    if (dir.abs() != 1) return; // 제자리로 돌아가는 경우
+    _turnTo(landed + dir, velocity: velocity);
   }
 
   void next() {
@@ -612,7 +615,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
       page = _firstOf(_unitOf(p)); // 펼침이면 그 쪽이 든 펼침의 첫 쪽
       _pager?.dispose();
       _pager = PageController(initialPage: _unitOf(page));
-      _turner = PageTurner(_pager!);
+      _turner = PageTurner(_pager!)..onRelease = _onRelease;
     }
     final effect = ns.pageEffect;
     // 펼침 + 책장 넘기기: 가운데 제본선을 축으로 한 장만 넘어가는 장면을 깔고,
@@ -640,6 +643,10 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
           controller: _pager,
           // 오→왼 책: 다음 쪽이 왼쪽에서 와요 (밀기 방향도 책과 같게)
           reverse: _rtl,
+          // 손을 떼면 손가락 속도를 이어 받아 효과에 맞춘 스프링으로 안착
+          physics: PageTurnPhysics(effect),
+          // 쪽 맞춤은 PageTurnPhysics가 직접 (PageView 기본 물리로 덮어쓰지 않게)
+          pageSnapping: false,
           itemCount: _unitCount,
           onPageChanged: (i) {
             // 버튼 · 키 · 탭으로 넘기는 중이면 중간 쪽은 무시 (page는 이미 목표)

@@ -151,7 +151,7 @@ void main() {
           home: pageTurnFrame(
               effect: e, delta: d, reverse: false, child: const Text('쪽')));
       await t.pumpWidget(frame(PageTurnEffect.fade, 0.25));
-      expect(t.widget<Opacity>(find.byType(Opacity)).opacity, 0.75);
+      expect(t.widget<Opacity>(find.byType(Opacity)).opacity, closeTo(0.84375, 1e-9)); // smoothstep
       await t.pumpWidget(frame(PageTurnEffect.flip, 0.25));
       expect(find.byType(Transform), findsWidgets);
       expect(find.byType(Opacity), findsNothing);
