@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../reader/page_turn.dart';
+
 /// 소설 배경 테마
 enum NovelTheme {
   light('기본', Color(0xFFFFFFFF), Color(0xFF1F1F1F)),
@@ -54,6 +56,7 @@ class NovelSettings extends ChangeNotifier {
   double paragraphGap = 0.6; // 문단 사이 (글자 크기 배수) 0 ~ 1.5
   NovelTheme theme = NovelTheme.light;
   NovelFlow flow = NovelFlow.scroll;
+  PageTurnEffect pageEffect = PageTurnEffect.slide; // 좌우 페이지 모드 넘김 효과
 
   Future<void> load() async {
     _p = await SharedPreferences.getInstance();
@@ -65,6 +68,7 @@ class NovelSettings extends ChangeNotifier {
         (_p.getInt('novel.theme') ?? 0).clamp(0, NovelTheme.values.length - 1)];
     flow = NovelFlow.values[
         (_p.getInt('novel.flow') ?? 0).clamp(0, NovelFlow.values.length - 1)];
+    pageEffect = PageTurnEffect.parse(_p.getString('novel.pageEffect'));
   }
 
   void update(void Function(NovelSettings s) change) {
@@ -79,6 +83,7 @@ class NovelSettings extends ChangeNotifier {
     _p.setDouble('novel.paragraphGap', paragraphGap);
     _p.setInt('novel.theme', theme.index);
     _p.setInt('novel.flow', flow.index);
+    _p.setString('novel.pageEffect', pageEffect.name);
     notifyListeners();
   }
 

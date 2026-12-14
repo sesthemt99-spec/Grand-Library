@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../reader/page_turn.dart';
 import '../reader/reader_settings.dart';
 import 'display_filter.dart';
 
@@ -132,6 +133,12 @@ Future<void> showQuickAssistSheet(BuildContext context,
               ],
               selected: {s.direction},
               onSelectionChanged: (v) => s.update((s) => s.direction = v.first),
+            ),
+            const SizedBox(height: 12),
+            PageEffectPicker(
+              value: s.pageEffect,
+              onChanged: (e) => s.update((s) => s.pageEffect = e),
+              hint: s.mode == ReadMode.paged ? null : '페이지 모드에서 쓰여요',
             ),
           ],
           if (showReaderOptions || showAutoTurn) ...[

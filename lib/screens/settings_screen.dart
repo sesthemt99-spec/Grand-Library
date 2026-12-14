@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../novel/novel_reader_screen.dart';
 import '../novel/novel_settings.dart';
 import '../reader/library_store.dart';
+import '../reader/page_turn.dart';
 
 import '../reader/reader_settings.dart';
 import '../reader/spread.dart';
@@ -107,6 +108,15 @@ class SettingsScreen extends StatelessWidget {
               ],
               selected: {s.mode},
               onSelectionChanged: (v) => s.update((s) => s.mode = v.first),
+            ),
+          ),
+          Padding(
+            key: const Key('settings-image-page-effect'),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: PageEffectPicker(
+              value: s.pageEffect,
+              onChanged: (e) => s.update((s) => s.pageEffect = e),
+              hint: '페이지 모드 · 2쪽 보기 (키보드 E로 바꾸기)',
             ),
           ),
           SwitchListTile(

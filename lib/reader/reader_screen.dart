@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../assist/assist_overlay.dart';
 import '../assist/display_filter.dart';
 import 'local_book.dart';
+import 'page_turn.dart';
 import 'reader_settings.dart';
 import 'spread.dart';
 import 'tap_zones.dart';
@@ -21,7 +22,8 @@ import 'tap_zones.dart';
 /// - 터치존: 왼쪽/오른쪽/위/아래/가운데 칸마다 동작 설정 (설정 화면)
 /// - 키보드: ←/→ 쪽, ↑/↓ 조금 스크롤(세로) 또는 쪽, Space/PageDown 한 화면·다음,
 ///   Shift+Space/PageUp 한 화면 위·이전, Home/End, +/−/0(확대), M(메뉴),
-///   A(자동 스크롤), T(자동 넘기기), R(자동 넘기기 방향), D(이 작품 읽기 방향), Esc(닫기)
+///   A(자동 스크롤), T(자동 넘기기), R(자동 넘기기 방향), D(이 작품 읽기 방향), E(넘김 효과), Esc(닫기)
+/// - 쪽 넘김 효과: 없음 · 슬라이드 · 페이드 · 책장 넘기기 (page_turn.dart, 연타에도 목표로 수렴)
 /// - 마우스: 휠로 쪽 넘기기(페이지 모드), Ctrl+휠 확대, 뒤로/앞으로 버튼, 오른쪽 클릭 메뉴
 class ReaderScreen extends StatefulWidget {
   final LocalBook book;
@@ -34,6 +36,7 @@ class ReaderScreen extends StatefulWidget {
 class _ReaderScreenState extends State<ReaderScreen> {
   final s = ReaderSettings.instance;
   late final PageController _pager;
+  late final PageTurner _turner;
   final _scroll = ScrollController();
   final _zoom = TransformationController();
   TapDownDetails? _doubleTap;
@@ -95,9 +98,21 @@ class _ReaderScreenState extends State<ReaderScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_pager.hasClients || !_paged) return;
       final unit = _unitOf(_page);
-      if (_pager.page?.round() != unit) _pager.jumpToPage(unit);
+      if (_pager.page?.round() != unit) _turner.jump(unit);
       setState(() => _page = _firstOf(unit));
     });
+  }
+
+  /// E: 넘김 효과 차례로 바꾸기 (없음 → 슬라이드 → 페이드 → 책장 넘기기)
+  void _cycleEffect() {
+    final next = PageTurnEffect
+        .values[(s.pageEffect.index + 1) % PageTurnEffect.values.length];
+    s.update((s) => s.pageEffect = next);
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: Text('넘김 효과: ${next.label}'),
+          duration: const Duration(seconds: 1)));
   }
 
   void _toggleBookDirection() {
@@ -118,6 +133,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     super.initState();
     _page = s.lastPage(widget.book.path).clamp(0, _count - 1);
     _pager = PageController(initialPage: _page);
+    _turner = PageTurner(_pager);
     s.addListener(_onSettings);
     _zoom.addListener(_onZoom);
     _scroll.addListener(_onVerticalScroll);
@@ -157,7 +173,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (_paged) {
       _resetZoom();
       final unit = _unitOf(page);
-      if (_pager.hasClients) _pager.jumpToPage(unit);
+      // 넘김 효과(설정): 연달아 넘겨도 목표 쪽으로 곧장 수렴 (page_turn.dart)
+      _turner.go(unit, effectFor(context, s.pageEffect), count: _unitCount);
       page = _firstOf(unit);
     } else {
       _jumpVertical(page);
@@ -237,6 +254,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
   void _onDoubleTap() {
     final pos = _doubleTap?.localPosition;
     if (pos == null) return;
+    // 페이지 모드에서 넘김 칸(왼/오른쪽 등)을 빠르게 두 번 누르면 확대가 아니라
+    // 두 쪽 넘기기 (연타가 씹히지 않게). 가운데 칸 · 확대 중엔 예전처럼 더블탭 확대.
+    if (!_zoomed && _paged && s.tapZones && _viewport.width > 0) {
+      final a = tapActionFor(s.tapZoneActions,
+          tapZoneAt(pos.dx / _viewport.width, pos.dy / _viewport.height),
+          rtl: _rtl, swapForRtl: s.swapZonesForRtl);
+      if (a == TapAction.nextPage || a == TapAction.prevPage) {
+        _runTap(a);
+        _runTap(a);
+        return;
+      }
+    }
     if (_zoomed) {
       _resetZoom();
     } else {
@@ -388,7 +417,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   void _toggleMenu() => setState(() => _ui = !_ui);
 
   // ---------- 마우스 ----------
-  DateTime _lastWheel = DateTime.fromMillisecondsSinceEpoch(0);
+  /// 마지막으로 쪽을 넘긴 휠 이벤트 시각 (이벤트 자체 시각이라 기기 · 테스트 모두 정확)
+  Duration? _lastWheel;
 
   void _onPointerSignal(PointerSignalEvent e) {
     if (e is! PointerScrollEvent) return;
@@ -399,10 +429,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _zoomBy(dy < 0 ? 1.1 : 1 / 1.1);
       return;
     }
-    // 페이지 모드: 휠 한 번에 한 쪽 (너무 빨리 넘어가지 않게 0.25초 간격)
+    // 페이지 모드: 휠 한 번에 한 쪽 (너무 빨리 넘어가지 않게 0.14초 간격)
     if (_paged && !_zoomed && s.wheelTurnsPages) {
-      final now = DateTime.now();
-      if (now.difference(_lastWheel).inMilliseconds < 250) return;
+      final now = e.timeStamp;
+      // 트랙패드 관성 스크롤에 수십 쪽 넘어가지 않게 짧은 간격만 두고,
+      // 휠을 빠르게 굴려도 넘김 효과가 목표 쪽으로 곧장 이어져요
+      final last = _lastWheel;
+      if (last != null &&
+          now >= last &&
+          now - last < const Duration(milliseconds: 140)) {
+        return;
+      }
       _lastWheel = now;
       dy > 0 ? _next() : _prev();
     }
@@ -461,21 +498,36 @@ class _ReaderScreenState extends State<ReaderScreen> {
         child: InteractiveViewer(
           transformationController: _zoom,
           maxScale: s.maxZoom,
-          child: PageView.builder(
-            controller: _pager,
-            reverse: _rtl,
-            itemCount: _unitCount,
-            // 확대 중에는 옆으로 밀어도 페이지가 넘어가지 않게
-            physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
-            onPageChanged: (i) {
-              _resetZoom();
-              final page = _firstOf(i.clamp(0, _unitCount - 1));
-              setState(() => _page = page);
-              s.saveLastPage(widget.book.path, page);
-              _turnElapsedMs = 0;
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              _turner.handleScroll(n);
+              return false;
             },
-            itemBuilder: (_, i) =>
-                _byUnit ? _spreadView(i) : _image(widget.book.pages[i]),
+            child: PageView.builder(
+              controller: _pager,
+              reverse: _rtl,
+              itemCount: _unitCount,
+              // 확대 중에는 옆으로 밀어도 페이지가 넘어가지 않게
+              physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
+              onPageChanged: (i) {
+                // 버튼 · 키 · 탭으로 넘기는 중이면 중간 쪽은 무시 (_page는 이미 목표)
+                if (_turner.busy) return;
+                _resetZoom();
+                final page = _firstOf(i.clamp(0, _unitCount - 1));
+                setState(() => _page = page);
+                s.saveLastPage(widget.book.path, page);
+                _turnElapsedMs = 0;
+              },
+              itemBuilder: (_, i) => PageTurnTransition(
+                pager: _pager,
+                index: i,
+                effect: s.pageEffect,
+                reverse: _rtl,
+                paper:
+                    s.pageEffect == PageTurnEffect.flip ? Colors.black : null,
+                child: _byUnit ? _spreadView(i) : _image(widget.book.pages[i]),
+              ),
+            ),
           ),
         ),
       );
@@ -534,6 +586,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           const SingleActivator(LogicalKeyboardKey.keyA): _toggleAuto,
           const SingleActivator(LogicalKeyboardKey.keyT): _toggleTurn,
           const SingleActivator(LogicalKeyboardKey.keyR): _flipTurnDirection,
+          const SingleActivator(LogicalKeyboardKey.keyE): _cycleEffect,
         },
         child: Focus(
           autofocus: true,
