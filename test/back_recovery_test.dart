@@ -94,8 +94,10 @@ void main() {
     });
     test('뷰어를 닫을 때는 앱의 이전 화면 이름, 모를 때만 기본값', () {
       expect(returnButtonLabel(previousScreen: '북마크'), '북마크');
-      expect(returnButtonLabel(previousScreen: '  '), '목록');
-      expect(returnButtonLabel(), '목록');
+      expect(returnButtonLabel(previousScreen: '서비스 목록'), '서비스 목록');
+      expect(returnButtonLabel(previousScreen: '외부 링크: 공지'), '외부 링크: 공지');
+      expect(returnButtonLabel(previousScreen: '  '), '이전 화면');
+      expect(returnButtonLabel(), '이전 화면');
     });
     test('페이지 이름', () {
       expect(pageLabel('  제목  ', 'https://a.com/x'), '제목');

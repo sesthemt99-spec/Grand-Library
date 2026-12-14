@@ -245,16 +245,19 @@ String pageLabel(String? title, String url) {
 
 /// '돌아가기' 버튼 이름.
 /// - 회차 화면이라 기록 안의 작품 목록으로 갈 때: 그 목록 페이지 이름
-/// - 뷰어를 닫고 앱의 이전 화면으로 갈 때: 그 화면 이름(서비스 목록 · 북마크 · 서재 …)
-/// - 둘 다 모를 때만 '목록'
+///   (제목이 없으면 도메인/경로, 그것도 없으면 '목록')
+/// - 뷰어를 닫고 사이트 밖 이전 화면으로 갈 때: 진입한 화면 이름
+///   (서비스 목록 · 북마크 · 최근 기록 · 서재, 또는 외부에서 들어온 경우 그 제목)
+///   이 없을 때만 '이전 화면'
 String returnButtonLabel({
   String? targetTitle,
   String? targetUrl,
   String? previousScreen,
 }) {
   if (targetUrl != null && targetUrl.isNotEmpty) {
-    return pageLabel(targetTitle, targetUrl);
+    final l = pageLabel(targetTitle, targetUrl).trim();
+    return l.isEmpty ? '목록' : l;
   }
   final p = (previousScreen ?? '').trim();
-  return p.isEmpty ? '목록' : p;
+  return p.isEmpty ? '이전 화면' : p;
 }

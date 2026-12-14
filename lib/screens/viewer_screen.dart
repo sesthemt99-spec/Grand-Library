@@ -15,6 +15,7 @@ import '../reader/reader_settings.dart';
 import '../reader/tap_zones.dart';
 import '../store.dart';
 import 'adblock_rules_sheet.dart';
+import 'viewer_bar_widgets.dart';
 import '../web/adblock.dart';
 import '../web/adblock_store.dart';
 import '../web/history_nav.dart';
@@ -1325,37 +1326,18 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final width = MediaQuery.sizeOf(context).width;
     final narrow = width < 420; // 폰 세로: 새로고침은 ⋮ 메뉴로
     final wide = width >= 700; // 태블릿 가로 등: 돌아가기 버튼에 이름 글자도 (제목 자리 확보)
+    // 기록을 아직 못 읽었을 때도 같은 규칙(진입 화면 이름 → '이전 화면')
     final label = _returnLabel.isEmpty
-        ? (widget.returnLabel ?? '목록')
+        ? returnButtonLabel(previousScreen: widget.returnLabel)
         : _returnLabel;
     return AppBar(
       // 왼쪽 위: 방문 순서 (지금 몇 번째 / 전체). 누르면 방문 기록
-      leadingWidth: 64,
+      leadingWidth: 76,
       leading: Center(
-        child: Tooltip(
-          message: '방문 순서 $_navIndex번째 / 전체 $_navTotal · 눌러서 방문 기록 보기',
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: _showNavHistory,
-            child: Container(
-              constraints: const BoxConstraints(minWidth: 44),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              decoration: BoxDecoration(
-                border: Border.all(
-                    color: Theme.of(context).colorScheme.outlineVariant),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  _navTotal == 0 ? '1 / 1' : '$_navIndex / $_navTotal',
-                  maxLines: 1,
-                  style: const TextStyle(
-                      fontSize: 12, fontFeatures: [FontFeature.tabularFigures()]),
-                ),
-              ),
-            ),
-          ),
+        child: NavPositionBadge(
+          current: _navIndex,
+          total: _navTotal,
+          onTap: _showNavHistory,
         ),
       ),
       titleSpacing: 4,
@@ -1388,7 +1370,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
         ),
         // 돌아가기: 회차면 기록 안의 작품 목록으로, 아니면 뷰어를 닫고 앱의 이전 화면으로.
         // 이름은 그 목적지(목록 페이지 제목 · 이전 화면 이름)
-        _ReturnButton(
+        ReturnButton(
           label: label,
           toList: _canReturnToList,
           showText: wide,
@@ -1770,41 +1752,6 @@ class _ViewerScreenState extends State<ViewerScreen> {
               ),
             ]),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// '돌아가기' 버튼: 넓은 화면은 아이콘 + 이름(말줄임), 좁은 화면은 아이콘만(이름은 툴팁)
-class _ReturnButton extends StatelessWidget {
-  final String label;
-  final bool toList;
-  final bool showText;
-  final VoidCallback onPressed;
-
-  const _ReturnButton({
-    required this.label,
-    required this.toList,
-    required this.showText,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final icon = Icon(toList ? Icons.format_list_bulleted : Icons.logout);
-    final tip = toList ? '$label(으)로 돌아가기' : '$label(으)로 나가기';
-    if (!showText) {
-      return IconButton(tooltip: tip, icon: icon, onPressed: onPressed);
-    }
-    return Tooltip(
-      message: tip,
-      child: TextButton.icon(
-        onPressed: onPressed,
-        icon: icon,
-        label: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 160),
-          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
       ),
     );
