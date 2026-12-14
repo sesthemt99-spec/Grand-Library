@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app_info.dart';
 import 'novel/novel_settings.dart';
 import 'reader/library_store.dart';
 import 'reader/reader_settings.dart';
@@ -53,7 +54,7 @@ class _ToonHubAppState extends State<ToonHubApp> {
   Widget build(BuildContext context) {
     const seed = Color(0xFF00B860);
     return MaterialApp(
-      title: '툰허브',
+      title: appName,
       debugShowCheckedModeBanner: false,
       themeMode: _mode,
       theme: ThemeData(colorSchemeSeed: seed, useMaterial3: true),

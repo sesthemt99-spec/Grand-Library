@@ -3,7 +3,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../app_info.dart';
+import '../cache_cleaner.dart';
 
 import '../novel/novel_reader_screen.dart';
 import '../novel/novel_settings.dart';
@@ -19,356 +23,769 @@ import '../web/adblock.dart';
 import '../web/adblock_store.dart';
 import 'adblock_rules_sheet.dart';
 
-/// 모든 설정을 한 곳에 모은 화면
-class SettingsScreen extends StatelessWidget {
+/// 모든 설정을 다섯 갈래로 묶은 화면.
+/// ① 읽기 · 뷰어(만화 · 웹툰) ② 소설 리더 ③ 조작 · 입력 ④ 웹 브라우저 · 차단 ⑤ 서재 · 데이터 · 보안.
+/// 위쪽 검색으로 설정 이름 · 설명을 찾고(맞는 묶음만 펼쳐 보여요), 오른쪽 위 버튼으로 모두 펼치기/접기.
+/// 저장 키와 동작은 예전 그대로예요 (화면 배치만 바뀜).
+class SettingsScreen extends StatefulWidget {
   final AppStore store;
   const SettingsScreen({super.key, required this.store});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+/// 설정 한 줄: [terms]는 검색어와 맞춰 볼 글 (제목 · 설명 · 다른 이름)
+class _Entry {
+  final String terms;
+  final Widget child;
+
+  /// 묶음 안 작은 제목 (검색 중에는 숨겨요)
+  final bool heading;
+  const _Entry(this.terms, this.child) : heading = false;
+  _Entry.heading(String text)
+      : terms = '',
+        heading = true,
+        child = _SubHeader(text);
+}
+
+class _Section {
+  final String id;
+  final IconData icon;
+  final String title;
+  final String summary;
+  final List<_Entry> entries;
+  const _Section(this.id, this.icon, this.title, this.summary, this.entries);
+}
+
+/// 검색어 비교: 대소문자 · 띄어쓰기 · 가운뎃점 무시
+String _norm(String s) =>
+    s.toLowerCase().replaceAll(RegExp(r'[\s·・()/\-]+'), '');
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  final _query = TextEditingController();
+
+  /// 처음엔 다섯 묶음을 모두 접어 한눈에 보여요 (요약 한 줄씩)
+  final Set<String> _open = {};
+  static const _ids = ['reader', 'novel', 'input', 'web', 'data'];
+
+  AppStore get store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    _query.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  bool get _allOpen => _open.length == _ids.length;
+
+  void _toggleAll() => setState(() {
+        if (_allOpen) {
+          _open.clear();
+        } else {
+          _open.addAll(_ids);
+        }
+      });
 
   @override
   Widget build(BuildContext context) {
     final s = ReaderSettings.instance;
     return Scaffold(
-      appBar: AppBar(title: const Text('설정')),
+      appBar: AppBar(
+        title: const Text('설정'),
+        actions: [
+          IconButton(
+            key: const Key('settings-toggle-all'),
+            tooltip: _allOpen ? '모두 접기' : '모두 펼치기',
+            icon: Icon(_allOpen ? Icons.unfold_less : Icons.unfold_more),
+            onPressed: _toggleAll,
+          ),
+        ],
+      ),
       body: ListenableBuilder(
-        listenable: Listenable.merge([s, store, LibraryStore.instance]),
-        builder: (context, _) => ListView(children: [
-          const _Header('화면'),
-          ListTile(
-            leading: const Icon(Icons.brightness_6_outlined),
-            title: const Text('테마'),
-            subtitle: Text(switch (store.themeMode) {
-              ThemeMode.light => '라이트',
-              ThemeMode.dark => '다크',
-              ThemeMode.system => '시스템 설정 따르기',
-            }),
-            onTap: store.cycleTheme,
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.light_mode_outlined),
-            title: const Text('화면 꺼짐 방지'),
-            subtitle: const Text('뷰어를 보는 동안 화면이 꺼지지 않아요'),
-            value: s.keepScreenOn,
-            onChanged: (v) => s.update((s) => s.keepScreenOn = v),
-          ),
-          ListTile(
-            leading: const Icon(Icons.dark_mode_outlined),
-            title: Text('어둡게 필터 ${(s.nightFilter * 100).round()}%'),
-            subtitle: Slider(
-              value: s.nightFilter,
-              max: 0.6,
-              onChanged: (v) => s.update((s) => s.nightFilter = v),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.nightlight_outlined),
-            title: Text('야간 색온도 (블루라이트 줄이기) '
-                '${s.warmth == 0 ? '끔' : '${(s.warmth * 100).round()}%'}'),
-            subtitle: Slider(
-              value: s.warmth,
-              onChanged: (v) => s.update((s) => s.warmth = v),
-            ),
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.invert_colors),
-            title: const Text('화면 반전'),
-            subtitle: const Text('흰 바탕을 검게. 웹 페이지의 그림·영상은 원래 색으로 둬요'),
-            value: s.invert,
-            onChanged: (v) => s.update((s) => s.invert = v),
-          ),
-          ListTile(
-            leading: const Icon(Icons.contrast),
-            title: Text('대비 ${(s.contrast * 100).round()}%'),
-            subtitle: Slider(
-              value: s.contrast,
-              min: 0.5,
-              max: 1.5,
-              divisions: 20,
-              onChanged: (v) => s.update((s) => s.contrast = v),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.speed),
-            title: Text('자동 스크롤 속도 ${s.autoScrollSpeed.round()} px/초'),
-            subtitle: Slider(
-              value: s.autoScrollSpeed,
-              min: 10,
-              max: 400,
-              onChanged: (v) => s.update((s) => s.autoScrollSpeed = v),
-            ),
-          ),
-          const _Header('이미지 뷰어 (내 파일)'),
-          ListTile(
-            leading: const Icon(Icons.chrome_reader_mode_outlined),
-            title: const Text('기본 보기 방식'),
-            trailing: SegmentedButton<ReadMode>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: ReadMode.paged, label: Text('페이지')),
-                ButtonSegment(value: ReadMode.vertical, label: Text('세로')),
-              ],
-              selected: {s.mode},
-              onSelectionChanged: (v) => s.update((s) => s.mode = v.first),
-            ),
-          ),
-          Padding(
-            key: const Key('settings-image-page-effect'),
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: PageEffectPicker(
-              value: s.pageEffect,
-              onChanged: (e) => s.update((s) => s.pageEffect = e),
-              hint: '페이지 모드 · 2쪽 보기 (키보드 E로 바꾸기)',
-            ),
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.swap_horiz),
-            title: const Text('오른쪽에서 왼쪽으로 넘기기'),
-            subtitle: const Text('일본 만화처럼 읽을 때'),
-            value: s.direction == ReadDirection.rtl,
-            onChanged: (v) => s.update(
-                (s) => s.direction = v ? ReadDirection.rtl : ReadDirection.ltr),
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.touch_app_outlined),
-            title: const Text('터치존 사용'),
-            subtitle: const Text('끄면 화면 어디를 눌러도 메뉴만 보이기/숨기기'),
-            value: s.tapZones,
-            onChanged: (v) => s.update((s) => s.tapZones = v),
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.numbers),
-            title: const Text('쪽 번호 표시'),
-            value: s.showPageNumber,
-            onChanged: (v) => s.update((s) => s.showPageNumber = v),
-          ),
-          ListTile(
-            leading: const Icon(Icons.zoom_in),
-            title: Text('최대 확대 ${s.maxZoom.toStringAsFixed(1)}배'),
-            subtitle: Slider(
-              value: s.maxZoom,
-              min: 2,
-              max: 8,
-              divisions: 12,
-              onChanged: (v) => s.update((s) => s.maxZoom = v),
-            ),
-          ),
-          const _Header('소설 리더 (TXT · EPUB · 웹소설 리더 모드)'),
-          ListenableBuilder(
-            listenable: NovelSettings.instance,
-            builder: (context, _) {
-              final n = NovelSettings.instance;
-              return ListTile(
-                key: const Key('settings-novel'),
-                leading: const Icon(Icons.auto_stories_outlined),
-                title: const Text('글자 · 줄 간격 · 여백 · 배경 · 넘김 방식'),
-                subtitle: Text('${n.fontSize.round()}pt · 줄 간격 '
-                    '${n.lineHeight.toStringAsFixed(1)} · ${n.theme.label} · '
-                    '${n.flow.label} · ${n.pagesPerTurn}장씩 · '
-                    '${n.pageEffect.label}${n.rtl ? ' · 오→왼' : ''}'),
-                onTap: () => showModalBottomSheet(
-                  context: context,
-                  isScrollControlled: true,
-                  showDragHandle: true,
-                  builder: (_) => const NovelSettingsSheet(),
-                ),
-              );
-            },
-          ),
-          ListenableBuilder(
-            listenable: NovelSettings.instance,
-            builder: (context, _) => SwitchListTile(
-              key: const Key('settings-novel-two-page'),
-              secondary: const Icon(Icons.looks_two_outlined),
-              title: const Text('2장씩 넘기기'),
-              subtitle: const Text('좌우 페이지 모드에서 탭 · 키 · 휠 · 밀기 한 번에 2쪽 '
-                  '(끝 · 처음에선 거기서 멈춤, 리더에서 W). '
-                  '태블릿 가로처럼 넓은 화면이면 양쪽 두 면이 펼쳐져요'),
-              value: NovelSettings.instance.twoPageTurn,
-              onChanged: (v) => NovelSettings.instance
-                  .update((s) => s.pagesPerTurn = v ? 2 : 1),
-            ),
-          ),
-          const _Header('가로 2쪽 보기 (이미지 뷰어 페이지 모드)'),
-          ListTile(
-            leading: const Icon(Icons.menu_book_outlined),
-            title: const Text('펼침 보기'),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: SegmentedButton<SpreadMode>(
-                showSelectedIcon: false,
-                segments: [
-                  for (final m in SpreadMode.values)
-                    ButtonSegment(value: m, label: Text(m.label)),
+        listenable: Listenable.merge(
+            [s, store, LibraryStore.instance, NovelSettings.instance]),
+        builder: (context, _) {
+          final q = _norm(_query.text);
+          final sections = _sections(context, s);
+          final shown = <Widget>[];
+          for (final sec in sections) {
+            final entries = q.isEmpty
+                ? sec.entries
+                : [
+                    for (final e in sec.entries)
+                      if (!e.heading &&
+                          (_norm('${sec.title} ${e.terms}').contains(q)))
+                        e
+                  ];
+            if (entries.isEmpty) continue;
+            shown.add(_SectionCard(
+              key: Key('settings-section-${sec.id}'),
+              icon: sec.icon,
+              title: sec.title,
+              summary: sec.summary,
+              // 검색 중엔 맞는 묶음을 펼쳐 보여요
+              expanded: q.isNotEmpty || _open.contains(sec.id),
+              onToggle: q.isNotEmpty
+                  ? null
+                  : () => setState(() => _open.contains(sec.id)
+                      ? _open.remove(sec.id)
+                      : _open.add(sec.id)),
+              children: [for (final e in entries) e.child],
+            ));
+          }
+          return Center(
+            // 태블릿 가로에서도 한 줄이 너무 길지 않게
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 820),
+              child: ListView(
+                padding: const EdgeInsets.only(bottom: 24),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                    child: TextField(
+                      key: const Key('settings-search'),
+                      controller: _query,
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search),
+                        hintText: '설정 찾기 (예: 2장, 반전, 광고, PIN)',
+                        isDense: true,
+                        border: const OutlineInputBorder(),
+                        suffixIcon: _query.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: '지우기',
+                                icon: const Icon(Icons.close),
+                                onPressed: _query.clear,
+                              ),
+                      ),
+                    ),
+                  ),
+                  ...shown,
+                  if (shown.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(32),
+                      child: Center(child: Text('찾는 설정이 없어요.')),
+                    ),
                 ],
-                selected: {s.spreadMode},
-                onSelectionChanged: (v) =>
-                    s.update((s) => s.spreadMode = v.first),
               ),
             ),
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.filter_1),
-            title: const Text('표지(첫 쪽)는 혼자 보기'),
-            subtitle: const Text('켜면 [표지] [2·3] [4·5] … 처럼 묶여 책을 펼친 모양이 돼요'),
-            value: s.coverAlone,
-            onChanged: (v) => s.update((s) => s.coverAlone = v),
-          ),
-          const ListTile(
-            leading: Icon(Icons.swap_horiz),
-            title: Text('작품별 읽기 방향'),
-            subtitle: Text('뷰어 아래 쪽 표시 칩(또는 D 키)을 누르면 그 작품만 '
-                '왼→오 / 오→왼이 바뀌고 저장돼요. 위의 "오른쪽에서 왼쪽으로 넘기기"는 기본값이에요.'),
-          ),
-          const _Header('터치존 (화면 누르는 곳마다 동작)'),
-          _TapZoneEditor(settings: s),
-          SwitchListTile(
-            secondary: const Icon(Icons.compare_arrows),
-            title: const Text('오→왼 읽기에서 왼쪽/오른쪽 바꾸기'),
-            subtitle: const Text('일본 만화처럼 읽을 때 왼쪽을 누르면 다음 쪽'),
-            value: s.swapZonesForRtl,
-            onChanged: (v) => s.update((s) => s.swapZonesForRtl = v),
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.public),
-            title: const Text('웹 뷰어에서도 터치존 쓰기'),
-            subtitle: const Text('링크·버튼·입력칸이 아닌 곳을 누를 때만 동작해요. '
-                '다음/이전 쪽은 한 화면 아래/위로, 메뉴는 전체화면 전환'),
-            value: s.webTapZones,
-            onChanged: (v) => s.update((s) => s.webTapZones = v),
-          ),
-          const _Header('키보드 · 마우스'),
-          SwitchListTile(
-            secondary: const Icon(Icons.mouse_outlined),
-            title: const Text('마우스 휠로 쪽 넘기기 (페이지 모드)'),
-            subtitle: const Text('Ctrl+휠은 확대/축소, 마우스 뒤로/앞으로 버튼은 이전/다음'),
-            value: s.wheelTurnsPages,
-            onChanged: (v) => s.update((s) => s.wheelTurnsPages = v),
-          ),
-          const ListTile(
-            leading: Icon(Icons.keyboard_outlined),
-            title: Text('단축키'),
-            subtitle: Text(
-                '←/→ 쪽 넘기기 · ↑/↓ 조금 스크롤 · Space/PageDown 한 화면 아래(다음) · '
-                'Shift+Space/PageUp 한 화면 위(이전) · Home/End 처음/끝 · +/−/0 확대 · '
-                'M 메뉴 · A 자동 스크롤 · T 자동 넘기기 · R 넘기기 방향 · D 이 작품 읽기 방향 · '
-                'Esc 닫기. 웹 뷰어: Alt+←/→ 사이트 안 이전/다음, F5 새로고침, F11 전체화면'),
-          ),
-          const _Header('자동 넘기기 (이미지 · 웹 뷰어)'),
-          ListTile(
-            leading: Icon(s.autoTurnDirection == AutoTurnDirection.forward
-                ? Icons.skip_next
-                : Icons.skip_previous),
-            title: const Text('넘기는 방향'),
-            trailing: SegmentedButton<AutoTurnDirection>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(
-                    value: AutoTurnDirection.forward, label: Text('앞장 (다음)')),
-                ButtonSegment(
-                    value: AutoTurnDirection.backward, label: Text('뒷장 (이전)')),
-              ],
-              selected: {s.autoTurnDirection},
-              onSelectionChanged: (v) =>
-                  s.update((s) => s.autoTurnDirection = v.first),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.timer_outlined),
-            title: Text('넘기기 간격 ${s.autoTurnSeconds}초'),
-            subtitle: Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final p in autoTurnPresets)
-                ChoiceChip(
-                  label: Text('$p초'),
-                  selected: s.autoTurnSeconds == p,
-                  onSelected: (_) => s.update((s) => s.autoTurnSeconds = p),
-                ),
-            ]),
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.repeat),
-            title: const Text('끝에 닿으면 반복'),
-            subtitle: Text(s.autoTurnLoop
-                ? '앞장은 마지막 쪽 → 첫 쪽, 뒷장은 첫 쪽 → 마지막 쪽으로 이어서 넘겨요'
-                : '앞장은 마지막 쪽, 뒷장은 첫 쪽에서 멈춰요'),
-            value: s.autoTurnLoop,
-            onChanged: (v) => s.update((s) => s.autoTurnLoop = v),
-          ),
-          const _Header('광고 차단 · 우회 (웹 뷰어)'),
-          const _AdblockSettings(),
-          const _Header('웹 뷰어'),
-          SwitchListTile(
-            secondary: const Icon(Icons.arrow_back),
-            title: const Text('뒤로가기로 바로 닫기'),
-            subtitle: Text(s.backClosesViewer
-                ? '뒤로가기를 누르면 사이트 안 페이지를 되감지 않고 바로 목록으로 돌아가요. '
-                    '사이트 안 뒤로는 위쪽 ← 버튼으로.'
-                : '뒤로가기를 누르면 사이트 안에서 한 단계씩 뒤로 가고, 처음 페이지에서 닫혀요.'),
-            value: s.backClosesViewer,
-            onChanged: (v) => s.update((s) => s.backClosesViewer = v),
-          ),
-          const _Header('보안'),
-          SwitchListTile(
-            secondary: const Icon(Icons.lock_outline),
-            title: const Text('앱 잠금 (PIN)'),
-            subtitle: const Text('앱을 열거나 30초 이상 나갔다 오면 PIN을 물어요'),
-            value: s.appLockEnabled,
-            onChanged: (v) => v ? setupPin(context) : s.setPin(null),
-          ),
-          if (s.appLockEnabled)
-            ListTile(
-              leading: const SizedBox(),
-              title: const Text('PIN 바꾸기'),
-              onTap: () => setupPin(context),
-            ),
-          const _Header('데이터'),
-          ListTile(
-            leading: const Icon(Icons.upload_file),
-            title: const Text('서재 · 북마크 백업 내보내기'),
-            subtitle: Text(
-                '책 ${LibraryStore.instance.length}권(제목·태그·상태·즐겨찾기·이어보기 쪽)과 '
-                '웹 북마크 ${store.bookmarks.length}개(태그·상태·마지막 본 화). 만화 파일은 포함하지 않아요'),
-            onTap: () => _exportBackup(context, store),
-          ),
-          ListTile(
-            leading: const Icon(Icons.download_for_offline_outlined),
-            title: const Text('서재 · 북마크 백업 가져오기'),
-            subtitle: const Text('가져오기 전에 추가 · 변경될 항목 수를 먼저 보여 줘요'),
-            onTap: () => _importBackup(context, store),
-          ),
-          Builder(builder: (context) {
-            final missing = LibraryStore.instance.missingBooks().length;
-            return ListTile(
-              leading: const Icon(Icons.cleaning_services_outlined),
-              title: const Text('찾을 수 없는 파일 정리'),
-              subtitle: Text(missing == 0
-                  ? '서재의 모든 파일이 기기에 있어요'
-                  : '옮기거나 지운 파일 $missing개를 서재 목록에서 빼요 (파일·다른 책은 그대로)'),
-              enabled: missing > 0,
-              onTap: () => _cleanupMissing(context),
-            );
-          }),
-          ListTile(
-            leading: const Icon(Icons.delete_sweep_outlined),
-            title: const Text('최근 기록 모두 지우기'),
-            onTap: store.clearHistory,
-          ),
-          const _Header('정보'),
-          const ListTile(
-            leading: Icon(Icons.info_outline),
-            title: Text('오픈소스 라이선스'),
-            subtitle: Text('이 앱이 사용하는 라이브러리의 라이선스'),
-          ),
-          Builder(
-            builder: (ctx) => ListTile(
-              leading: const SizedBox(),
-              title: const Text('라이선스 보기'),
-              onTap: () =>
-                  showLicensePage(context: ctx, applicationName: '툰허브'),
-            ),
-          ),
-        ]),
+          );
+        },
       ),
     );
   }
+
+  List<_Section> _sections(BuildContext context, ReaderSettings s) {
+    final n = NovelSettings.instance;
+    return [
+      // ① 읽기 · 뷰어 (만화 · 웹툰)
+      _Section(
+        'reader',
+        Icons.menu_book_outlined,
+        '읽기 · 뷰어 (만화 · 웹툰)',
+        '${s.mode == ReadMode.paged ? '페이지' : '세로 스크롤'} · '
+            '2쪽 ${s.spreadMode.label} · ${s.pageEffect.label}'
+            '${s.invert ? ' · 반전' : ''}',
+        [
+          _Entry(
+            '앱 테마 라이트 다크 시스템',
+            ListTile(
+              leading: const Icon(Icons.brightness_6_outlined),
+              title: const Text('앱 테마'),
+              subtitle: Text(switch (store.themeMode) {
+                ThemeMode.light => '라이트',
+                ThemeMode.dark => '다크',
+                ThemeMode.system => '시스템 설정 따르기',
+              }),
+              onTap: store.cycleTheme,
+            ),
+          ),
+          _Entry(
+            '기본 보기 방식 모드 페이지 세로 웹툰',
+            ListTile(
+              leading: const Icon(Icons.chrome_reader_mode_outlined),
+              title: const Text('기본 보기 방식'),
+              trailing: SegmentedButton<ReadMode>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: ReadMode.paged, label: Text('페이지')),
+                  ButtonSegment(value: ReadMode.vertical, label: Text('세로')),
+                ],
+                selected: {s.mode},
+                onSelectionChanged: (v) => s.update((s) => s.mode = v.first),
+              ),
+            ),
+          ),
+          _Entry(
+            '이미지 페이지 넘기기 넘김 효과 슬라이드 페이드 책장 없음 E',
+            Padding(
+              key: const Key('settings-image-page-effect'),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: PageEffectPicker(
+                value: s.pageEffect,
+                onChanged: (e) => s.update((s) => s.pageEffect = e),
+                hint: '페이지 모드 · 2쪽 보기 (키보드 E로 바꾸기)',
+              ),
+            ),
+          ),
+          _Entry(
+            '오른쪽에서 왼쪽으로 넘기기 오→왼 일본 만화 읽기 방향',
+            SwitchListTile(
+              secondary: const Icon(Icons.swap_horiz),
+              title: const Text('오른쪽에서 왼쪽으로 넘기기'),
+              subtitle: const Text('일본 만화처럼 읽을 때 (기본값, 작품별로 D 키 · 쪽 칩으로 바꿔요)'),
+              value: s.direction == ReadDirection.rtl,
+              onChanged: (v) => s.update((s) =>
+                  s.direction = v ? ReadDirection.rtl : ReadDirection.ltr),
+            ),
+          ),
+          _Entry(
+            '쪽 번호 표시',
+            SwitchListTile(
+              secondary: const Icon(Icons.numbers),
+              title: const Text('쪽 번호 표시'),
+              value: s.showPageNumber,
+              onChanged: (v) => s.update((s) => s.showPageNumber = v),
+            ),
+          ),
+          _Entry(
+            '최대 확대 줌',
+            ListTile(
+              leading: const Icon(Icons.zoom_in),
+              title: Text('최대 확대 ${s.maxZoom.toStringAsFixed(1)}배'),
+              subtitle: Slider(
+                value: s.maxZoom,
+                min: 2,
+                max: 8,
+                divisions: 12,
+                onChanged: (v) => s.update((s) => s.maxZoom = v),
+              ),
+            ),
+          ),
+          _Entry.heading('가로 2쪽 보기'),
+          _Entry(
+            '가로 2쪽 보기 펼침 보기 스프레드 두 쪽',
+            ListTile(
+              leading: const Icon(Icons.menu_book_outlined),
+              title: const Text('2쪽 펼침 보기'),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: SegmentedButton<SpreadMode>(
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final m in SpreadMode.values)
+                      ButtonSegment(value: m, label: Text(m.label)),
+                  ],
+                  selected: {s.spreadMode},
+                  onSelectionChanged: (v) =>
+                      s.update((s) => s.spreadMode = v.first),
+                ),
+              ),
+            ),
+          ),
+          _Entry(
+            '표지 첫 쪽 혼자 보기 2쪽',
+            SwitchListTile(
+              secondary: const Icon(Icons.filter_1),
+              title: const Text('표지(첫 쪽)는 혼자 보기'),
+              subtitle: const Text('켜면 [표지] [2·3] [4·5] … 처럼 묶여 책을 펼친 모양이 돼요'),
+              value: s.coverAlone,
+              onChanged: (v) => s.update((s) => s.coverAlone = v),
+            ),
+          ),
+          const _Entry(
+            '작품별 읽기 방향 D 키 오→왼 왼→오',
+            ListTile(
+              leading: Icon(Icons.swap_horiz),
+              title: Text('작품별 읽기 방향'),
+              subtitle: Text('뷰어 아래 쪽 표시 칩(또는 D 키)을 누르면 그 작품만 '
+                  '왼→오 / 오→왼이 바뀌고 저장돼요. 위의 "오른쪽에서 왼쪽으로 넘기기"는 기본값이에요.'),
+            ),
+          ),
+          _Entry.heading('야간 · 눈 보호 필터'),
+          _Entry(
+            '어둡게 필터 밝기',
+            ListTile(
+              leading: const Icon(Icons.dark_mode_outlined),
+              title: Text('어둡게 필터 ${(s.nightFilter * 100).round()}%'),
+              subtitle: Slider(
+                value: s.nightFilter,
+                max: 0.6,
+                onChanged: (v) => s.update((s) => s.nightFilter = v),
+              ),
+            ),
+          ),
+          _Entry(
+            '야간 색온도 블루라이트 따뜻한 색',
+            ListTile(
+              leading: const Icon(Icons.nightlight_outlined),
+              title: Text('야간 색온도 (블루라이트 줄이기) '
+                  '${s.warmth == 0 ? '끔' : '${(s.warmth * 100).round()}%'}'),
+              subtitle: Slider(
+                value: s.warmth,
+                onChanged: (v) => s.update((s) => s.warmth = v),
+              ),
+            ),
+          ),
+          _Entry(
+            '화면 반전 색 반전 흰 바탕 검게',
+            SwitchListTile(
+              secondary: const Icon(Icons.invert_colors),
+              title: const Text('화면 반전'),
+              subtitle: const Text('흰 바탕을 검게. 웹 페이지의 그림·영상은 원래 색으로 둬요'),
+              value: s.invert,
+              onChanged: (v) => s.update((s) => s.invert = v),
+            ),
+          ),
+          _Entry(
+            '대비',
+            ListTile(
+              leading: const Icon(Icons.contrast),
+              title: Text('대비 ${(s.contrast * 100).round()}%'),
+              subtitle: Slider(
+                value: s.contrast,
+                min: 0.5,
+                max: 1.5,
+                divisions: 20,
+                onChanged: (v) => s.update((s) => s.contrast = v),
+              ),
+            ),
+          ),
+          _Entry.heading('자동 넘기기 · 자동 스크롤 (이미지 · 웹 뷰어)'),
+          _Entry(
+            '자동 넘기기 넘기는 방향 앞장 뒷장',
+            ListTile(
+              leading: Icon(s.autoTurnDirection == AutoTurnDirection.forward
+                  ? Icons.skip_next
+                  : Icons.skip_previous),
+              title: const Text('자동 넘기기 방향'),
+              trailing: SegmentedButton<AutoTurnDirection>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(
+                      value: AutoTurnDirection.forward, label: Text('앞장 (다음)')),
+                  ButtonSegment(
+                      value: AutoTurnDirection.backward,
+                      label: Text('뒷장 (이전)')),
+                ],
+                selected: {s.autoTurnDirection},
+                onSelectionChanged: (v) =>
+                    s.update((s) => s.autoTurnDirection = v.first),
+              ),
+            ),
+          ),
+          _Entry(
+            '자동 넘기기 간격 초',
+            ListTile(
+              leading: const Icon(Icons.timer_outlined),
+              title: Text('자동 넘기기 간격 ${s.autoTurnSeconds}초'),
+              subtitle: Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final p in autoTurnPresets)
+                  ChoiceChip(
+                    label: Text('$p초'),
+                    selected: s.autoTurnSeconds == p,
+                    onSelected: (_) => s.update((s) => s.autoTurnSeconds = p),
+                  ),
+              ]),
+            ),
+          ),
+          _Entry(
+            '자동 넘기기 끝에 닿으면 반복',
+            SwitchListTile(
+              secondary: const Icon(Icons.repeat),
+              title: const Text('끝에 닿으면 반복'),
+              subtitle: Text(s.autoTurnLoop
+                  ? '앞장은 마지막 쪽 → 첫 쪽, 뒷장은 첫 쪽 → 마지막 쪽으로 이어서 넘겨요'
+                  : '앞장은 마지막 쪽, 뒷장은 첫 쪽에서 멈춰요'),
+              value: s.autoTurnLoop,
+              onChanged: (v) => s.update((s) => s.autoTurnLoop = v),
+            ),
+          ),
+          _Entry(
+            '자동 스크롤 속도 세로',
+            ListTile(
+              leading: const Icon(Icons.speed),
+              title: Text('자동 스크롤 속도 ${s.autoScrollSpeed.round()} px/초'),
+              subtitle: Slider(
+                value: s.autoScrollSpeed,
+                min: 10,
+                max: 400,
+                onChanged: (v) => s.update((s) => s.autoScrollSpeed = v),
+              ),
+            ),
+          ),
+        ],
+      ),
+      // ② 소설 리더
+      _Section(
+        'novel',
+        Icons.auto_stories_outlined,
+        '소설 리더',
+        '${n.fontSize.round()}pt · 줄 간격 ${n.lineHeight.toStringAsFixed(1)} · '
+            '${n.theme.label} · ${n.flow.label} · ${n.pagesPerTurn}장씩 · '
+            '${n.pageEffect.label}${n.rtl ? ' · 오→왼' : ''}',
+        const [
+          _Entry(
+            '소설 글자 크기 줄 간격 좌우 여백 위아래 상하 여백 문단 간격 화면 높이 자동 맞춤 잘림 방지 '
+            '배경 테마 기본 미색 세피아 다크 '
+            '넘김 방식 세로 스크롤 좌우 페이지 한 번에 넘기기 1장 2장 2장씩 가로 2단 펼침 스프레드 '
+            '넘기는 방향 오→왼 세로쓰기 넘김 효과 슬라이드 페이드 책장 TXT EPUB 웹소설',
+            NovelSettingsSheet(key: Key('settings-novel'), embedded: true),
+          ),
+        ],
+      ),
+      // ③ 조작 · 입력
+      _Section(
+        'input',
+        Icons.touch_app_outlined,
+        '조작 · 입력',
+        '터치존 ${s.tapZones ? '켬' : '끔'} · 휠 ${s.wheelTurnsPages ? '쪽 넘김' : '스크롤'}'
+            '${s.keepScreenOn ? ' · 화면 켜짐 유지' : ''}',
+        [
+          _Entry(
+            '터치존 사용 화면 탭',
+            SwitchListTile(
+              secondary: const Icon(Icons.touch_app_outlined),
+              title: const Text('터치존 사용'),
+              subtitle: const Text('끄면 화면 어디를 눌러도 메뉴만 보이기/숨기기'),
+              value: s.tapZones,
+              onChanged: (v) => s.update((s) => s.tapZones = v),
+            ),
+          ),
+          _Entry(
+              '터치존 배치 화면 탭 존 왼쪽 오른쪽 가운데 위 아래 동작', _TapZoneEditor(settings: s)),
+          _Entry(
+            '오→왼 읽기에서 왼쪽 오른쪽 바꾸기 터치존',
+            SwitchListTile(
+              secondary: const Icon(Icons.compare_arrows),
+              title: const Text('오→왼 읽기에서 왼쪽/오른쪽 바꾸기'),
+              subtitle: const Text('일본 만화 · 세로쓰기 소설처럼 읽을 때 왼쪽을 누르면 다음 쪽'),
+              value: s.swapZonesForRtl,
+              onChanged: (v) => s.update((s) => s.swapZonesForRtl = v),
+            ),
+          ),
+          _Entry(
+            '웹 뷰어에서도 터치존 쓰기',
+            SwitchListTile(
+              secondary: const Icon(Icons.public),
+              title: const Text('웹 뷰어에서도 터치존 쓰기'),
+              subtitle: const Text('링크·버튼·입력칸이 아닌 곳을 누를 때만 동작해요. '
+                  '다음/이전 쪽은 한 화면 아래/위로, 메뉴는 전체화면 전환'),
+              value: s.webTapZones,
+              onChanged: (v) => s.update((s) => s.webTapZones = v),
+            ),
+          ),
+          _Entry(
+            '마우스 휠로 쪽 넘기기 뒤로 앞으로 버튼',
+            SwitchListTile(
+              secondary: const Icon(Icons.mouse_outlined),
+              title: const Text('마우스 휠로 쪽 넘기기 (페이지 모드)'),
+              subtitle: const Text('Ctrl+휠은 확대/축소(소설은 글자 크기), '
+                  '마우스 뒤로/앞으로 버튼은 이전/다음, 오른쪽 클릭은 메뉴'),
+              value: s.wheelTurnsPages,
+              onChanged: (v) => s.update((s) => s.wheelTurnsPages = v),
+            ),
+          ),
+          const _Entry(
+            '단축키 키보드',
+            ListTile(
+              leading: Icon(Icons.keyboard_outlined),
+              title: Text('단축키'),
+              subtitle: Text(
+                  '←/→ 쪽 넘기기 · ↑/↓ 조금 스크롤 · Space/PageDown 한 화면 아래(다음) · '
+                  'Shift+Space/PageUp 한 화면 위(이전) · Home/End 처음/끝 · +/−/0 확대 · '
+                  'M 메뉴 · E 넘김 효과 · A 자동 스크롤 · T 자동 넘기기 · R 넘기기 방향 · '
+                  'D 이 작품 읽기 방향 · Esc 닫기. 소설: [ ] 이전/다음 화 · C 목차 · B 북마크 · '
+                  'V 넘김 방식 · W 1장/2장 · T 배경. 웹 뷰어: Alt+←/→ 사이트 안 이전/다음, '
+                  'F5 새로고침, F11 전체화면'),
+            ),
+          ),
+          _Entry(
+            '화면 꺼짐 방지 화면 켜짐 유지',
+            SwitchListTile(
+              secondary: const Icon(Icons.light_mode_outlined),
+              title: const Text('화면 켜짐 유지'),
+              subtitle: const Text('뷰어를 보는 동안 화면이 꺼지지 않아요'),
+              value: s.keepScreenOn,
+              onChanged: (v) => s.update((s) => s.keepScreenOn = v),
+            ),
+          ),
+        ],
+      ),
+      // ④ 웹 브라우저 · 차단
+      _Section(
+        'web',
+        Icons.public,
+        '웹 브라우저 · 차단',
+        '광고 차단 · 우회 강도 · 알림창 · 팝업 · 뒤로가기',
+        [
+          const _Entry(
+            '광고 차단 우회 3단계 끄기 기본 강화 알림창 팝업 중앙 팝업 차단 사이트별 규칙 도메인',
+            _AdblockSettings(),
+          ),
+          _Entry.heading('방문 기록 · 뒤로가기'),
+          _Entry(
+            '뒤로가기로 바로 닫기 웹 뷰어',
+            SwitchListTile(
+              secondary: const Icon(Icons.arrow_back),
+              title: const Text('뒤로가기로 바로 닫기'),
+              subtitle: Text(s.backClosesViewer
+                  ? '뒤로가기를 누르면 사이트 안 페이지를 되감지 않고 바로 목록으로 돌아가요. '
+                      '사이트 안 뒤로는 위쪽 ← 버튼으로.'
+                  : '뒤로가기를 누르면 사이트 안에서 한 단계씩 뒤로 가고, 처음 페이지에서 닫혀요.'),
+              value: s.backClosesViewer,
+              onChanged: (v) => s.update((s) => s.backClosesViewer = v),
+            ),
+          ),
+          const _Entry(
+            '바운스 방지 한 칸씩 뒤로가기 404 광고 중간 주소 건너뛰기 방문 기록',
+            ListTile(
+              leading: Icon(Icons.u_turn_left),
+              title: Text('한 칸씩 뒤로가기 · 바운스 방지 (항상 켜짐)'),
+              subtitle: Text('뒤로가기는 한 페이지씩만, 사이트가 곧바로 앞으로 되돌리면(바운스) 무시해요. '
+                  '광고 · 중간 주소 · 404 페이지는 기억해 두고 뒤로 · 목록으로 · 이어보기에서 건너뛰어요. '
+                  '위쪽 "현재 / 전체"를 누르면 방문한 페이지 목록이 보여요.'),
+            ),
+          ),
+          _Entry(
+            '최근 기록 모두 지우기 방문 기록',
+            ListTile(
+              leading: const Icon(Icons.delete_sweep_outlined),
+              title: const Text('최근 기록 모두 지우기'),
+              subtitle:
+                  Text('최근 기록 ${store.history.length}개 (북마크 · 이어보기는 그대로)'),
+              onTap: store.clearHistory,
+            ),
+          ),
+        ],
+      ),
+      // ⑤ 서재 · 데이터 · 보안
+      _Section(
+        'data',
+        Icons.inventory_2_outlined,
+        '서재 · 데이터 · 보안',
+        '${s.appLockEnabled ? 'PIN 잠금 켬' : 'PIN 잠금 끔'} · 책 ${LibraryStore.instance.length}권 · '
+            '$appName $appVersion',
+        [
+          _Entry(
+            '앱 잠금 PIN 비밀번호 보안',
+            SwitchListTile(
+              secondary: const Icon(Icons.lock_outline),
+              title: const Text('앱 잠금 (PIN)'),
+              subtitle: const Text('앱을 열거나 30초 이상 나갔다 오면 PIN을 물어요'),
+              value: s.appLockEnabled,
+              onChanged: (v) => v ? setupPin(context) : s.setPin(null),
+            ),
+          ),
+          if (s.appLockEnabled)
+            _Entry(
+              'PIN 바꾸기',
+              ListTile(
+                leading: const SizedBox(),
+                title: const Text('PIN 바꾸기'),
+                onTap: () => setupPin(context),
+              ),
+            ),
+          _Entry.heading('백업 · 복원'),
+          _Entry(
+            '서재 북마크 백업 내보내기 저장',
+            ListTile(
+              leading: const Icon(Icons.upload_file),
+              title: const Text('서재 · 북마크 백업 내보내기'),
+              subtitle: Text(
+                  '책 ${LibraryStore.instance.length}권(제목·태그·상태·즐겨찾기·이어보기 쪽)과 '
+                  '웹 북마크 ${store.bookmarks.length}개(태그·상태·마지막 본 화). 만화 파일은 포함하지 않아요'),
+              onTap: () => _exportBackup(context, store),
+            ),
+          ),
+          _Entry(
+            '서재 북마크 백업 가져오기 복원',
+            ListTile(
+              leading: const Icon(Icons.download_for_offline_outlined),
+              title: const Text('서재 · 북마크 백업 가져오기'),
+              subtitle: const Text('가져오기 전에 추가 · 변경될 항목 수를 먼저 보여 줘요'),
+              onTap: () => _importBackup(context, store),
+            ),
+          ),
+          _Entry(
+            '찾을 수 없는 파일 정리 서재',
+            Builder(builder: (context) {
+              final missing = LibraryStore.instance.missingBooks().length;
+              return ListTile(
+                leading: const Icon(Icons.cleaning_services_outlined),
+                title: const Text('찾을 수 없는 파일 정리'),
+                subtitle: Text(missing == 0
+                    ? '서재의 모든 파일이 기기에 있어요'
+                    : '옮기거나 지운 파일 $missing개를 서재 목록에서 빼요 (파일·다른 책은 그대로)'),
+                enabled: missing > 0,
+                onTap: () => _cleanupMissing(context),
+              );
+            }),
+          ),
+          const _Entry('캐시 정리 임시 파일 웹 캐시 용량', _CacheTile()),
+          _Entry.heading('앱 정보'),
+          _Entry(
+            '앱 버전 정보 Grand Library 대도서관',
+            ListTile(
+              key: const Key('settings-version'),
+              leading: const Icon(Icons.info_outline),
+              title: const Text(appFullName),
+              subtitle: Text('버전 $appVersionLabel'),
+            ),
+          ),
+          _Entry(
+            '오픈소스 라이선스',
+            ListTile(
+              leading: const Icon(Icons.description_outlined),
+              title: const Text('오픈소스 라이선스'),
+              subtitle: const Text('이 앱이 사용하는 라이브러리의 라이선스'),
+              onTap: () => showLicensePage(
+                  context: context,
+                  applicationName: appName,
+                  applicationVersion: appVersionLabel),
+            ),
+          ),
+        ],
+      ),
+    ];
+  }
+}
+
+/// 접고 펼 수 있는 설정 묶음 카드
+class _SectionCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String summary;
+  final bool expanded;
+  final VoidCallback? onToggle;
+  final List<Widget> children;
+  const _SectionCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.summary,
+    required this.expanded,
+    required this.onToggle,
+    required this.children,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      clipBehavior: Clip.antiAlias,
+      elevation: 0,
+      color: cs.surfaceContainerLow,
+      child: Column(children: [
+        ListTile(
+          leading: Icon(icon, color: cs.primary),
+          title:
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: expanded
+              ? null
+              : Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: onToggle == null
+              ? null
+              : AnimatedRotation(
+                  turns: expanded ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 200),
+                  child: const Icon(Icons.expand_more),
+                ),
+          onTap: onToggle,
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: expanded
+              ? Column(children: [const Divider(height: 1), ...children])
+              : const SizedBox(width: double.infinity),
+        ),
+      ]),
+    );
+  }
+}
+
+/// 묶음 안 작은 제목
+class _SubHeader extends StatelessWidget {
+  final String text;
+  const _SubHeader(this.text);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 2),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(text,
+              style: TextStyle(
+                  color: Theme.of(context).colorScheme.primary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600)),
+        ),
+      );
+}
+
+/// 캐시 정리: 지울 수 있는 크기를 보여 주고, 확인 후 정리
+class _CacheTile extends StatefulWidget {
+  const _CacheTile();
+
+  @override
+  State<_CacheTile> createState() => _CacheTileState();
+}
+
+class _CacheTileState extends State<_CacheTile> {
+  late Future<int> _size = cacheSize();
+
+  Future<void> _clear() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('캐시를 정리할까요?'),
+        content: const Text('임시 파일 · 웹 뷰어 캐시 · 표지 미리보기를 지워요. '
+            '서재 · 북마크 · 설정 · 로그인 상태와 고른 책 파일은 그대로예요.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('취소')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('정리')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final freed = await clearAppCache(
+      clearWebCache: () => InAppWebViewController.clearAllCache(),
+      clearCovers: LibraryStore.instance.clearCoverCache,
+    );
+    if (!mounted) return;
+    setState(() => _size = cacheSize());
+    messenger.showSnackBar(
+        SnackBar(content: Text('캐시 ${formatBytes(freed)}를 정리했어요.')));
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<int>(
+        future: _size,
+        builder: (context, snap) => ListTile(
+          key: const Key('settings-cache'),
+          leading: const Icon(Icons.cached),
+          title: const Text('캐시 정리'),
+          subtitle: Text(snap.hasData
+              ? '임시 파일 ${formatBytes(snap.data!)} · 웹 뷰어 캐시 · 표지 미리보기'
+              : '크기 계산 중…'),
+          onTap: _clear,
+        ),
+      );
 }
 
 Future<void> _exportBackup(BuildContext context, AppStore store) async {
@@ -376,7 +793,7 @@ Future<void> _exportBackup(BuildContext context, AppStore store) async {
   final json = LibraryStore.instance
       .exportJson(webBookmarks: [for (final b in store.bookmarks) b.toJson()]);
   final d = DateTime.now();
-  final name = 'toonhub-library-'
+  final name = 'grand-library-backup-'
       '${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}.json';
   try {
     final uri = await FilePicker.saveFile(
@@ -540,20 +957,6 @@ Future<void> _cleanupMissing(BuildContext context) async {
       },
     ),
   ));
-}
-
-class _Header extends StatelessWidget {
-  final String text;
-  const _Header(this.text);
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-        child: Text(text,
-            style: TextStyle(
-                color: Theme.of(context).colorScheme.primary,
-                fontWeight: FontWeight.w600)),
-      );
 }
 
 /// 터치존 편집: 화면 모양 그대로 다섯 칸을 그리고, 칸을 누르면 동작을 골라요.
