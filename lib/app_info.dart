@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.13.1';
-const int appBuild = 27;
+const String appVersion = '1.13.2';
+const int appBuild = 28;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,10 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.13.2', '사이트별 광고 차단 · 우회 시트 아래쪽 잘림 해결', [
+    '저장 · 규칙 지우기 버튼 줄을 아래에 고정하고 내비게이션 바 · 제스처 영역 위로 여백',
+    '키보드가 떠도 버튼이 키보드 위에, 내용이 길면 스크롤 · 태블릿에서는 내용만큼 넉넉히',
+  ]),
   PatchNote('1.13.1', '"보안 확인 수행 중" 무한 반복 해결', [
     'PC 보기 브라우저 정보를 기기와 어긋나지 않게 (Cloudflare가 봇으로 보던 문제)',
     '보안 확인 화면 · Turnstile에는 광고 차단 · 리다이렉트 막기 · 팝업 치우기 · 알림창 막기가 끼어들지 않아요',
