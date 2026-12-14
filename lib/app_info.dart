@@ -6,6 +6,6 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.12.0';
-const int appBuild = 24;
+const String appVersion = '1.12.1';
+const int appBuild = 25;
 String get appVersionLabel => '$appVersion ($appBuild)';

@@ -22,6 +22,7 @@ List<List<PageSegment>> paginate(
   String? title,
   TextStyle? titleStyle,
   TextScaler textScaler = TextScaler.noScaling,
+  double? titleGap,
 }) {
   if (width <= 0 || height <= 0) return [const []];
   final pages = <List<PageSegment>>[[]];
@@ -42,7 +43,7 @@ List<List<PageSegment>> paginate(
     final ts = titleStyle ?? style;
     final tp = layout(title, ts);
     pages.last.add(PageSegment(title, isTitle: true));
-    used += tp.height + (ts.fontSize ?? 16) * 1.2;
+    used += tp.height + (titleGap ?? (ts.fontSize ?? 16) * 1.2);
     tp.dispose();
   }
 
@@ -79,13 +80,38 @@ List<List<PageSegment>> paginate(
         newPage();
         continue;
       }
-      final cutY = h - lines[fit - 1].height / 2;
-      final pos = tp.getPositionForOffset(Offset(width, cutY));
-      var cut = tp.getLineBoundary(pos).end;
+      // 들어가는 마지막 줄 다음 줄의 '첫 글자' 위치에서 자르기. 줄 끝 위치로 자르면
+      // 줄바꿈 지점의 커서 방향(affinity)에 따라 한 줄이 더 붙어 아래로 넘칠 수 있어요.
+      var cut = rest.length;
+      if (fit < lines.length) {
+        final nextTop = h + lines[fit].height / 2;
+        cut = tp.getPositionForOffset(Offset(0, nextTop)).offset;
+      }
       tp.dispose();
       if (cut <= 0 || cut >= rest.length) cut = rest.length;
-      pages.last.add(PageSegment(rest.substring(0, cut).trimRight(),
-          continued: continued));
+      // 자른 조각을 다시 재서, 혹시라도 넘치면 한 줄씩 줄여요 (끝까지 안전하게)
+      var piece = rest.substring(0, cut).trimRight();
+      while (cut < rest.length || piece.length < rest.length) {
+        final check = layout(piece, style);
+        final ok = check.height <= remain + 0.01;
+        final pl = check.computeLineMetrics().length;
+        int? shorter;
+        if (!ok && pl > 1) {
+          var y = 0.0;
+          final ms = check.computeLineMetrics();
+          for (var k = 0; k < pl - 1; k++) {
+            y += ms[k].height;
+          }
+          shorter = check
+              .getPositionForOffset(Offset(0, y + ms[pl - 1].height / 2))
+              .offset;
+        }
+        check.dispose();
+        if (ok || shorter == null || shorter <= 0) break;
+        cut = shorter;
+        piece = rest.substring(0, cut).trimRight();
+      }
+      pages.last.add(PageSegment(piece, continued: continued));
       rest = rest.substring(cut).trimLeft();
       continued = true;
       if (rest.isNotEmpty) newPage();

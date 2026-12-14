@@ -113,7 +113,8 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
   late NovelFlow _shownFlow = ns.flow;
   late String _layoutSig = _sig();
   String _sig() =>
-      '${ns.flow}|${ns.fontSize}|${ns.lineHeight}|${ns.sidePadding}|${ns.paragraphGap}';
+      '${ns.flow}|${ns.fontSize}|${ns.lineHeight}|${ns.sidePadding}|${ns.paragraphGap}|'
+      '${ns.verticalPadding}|${ns.fitToScreen}';
 
   void _onSettings() {
     if (!mounted) return;
@@ -469,8 +470,12 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
       child: ListView.builder(
         key: ValueKey('scroll-${book.path}-$chapter'),
         controller: _scroll,
-        padding: EdgeInsets.fromLTRB(ns.sidePadding,
-            MediaQuery.paddingOf(context).top + 24, ns.sidePadding, 48),
+        // 상태바 · 내비게이션 바(독)에 첫 줄 · 마지막 줄이 가리지 않게
+        padding: EdgeInsets.fromLTRB(
+            ns.sidePadding + _safe.left,
+            _safe.top + ns.verticalPadding,
+            ns.sidePadding + _safe.right,
+            _safe.bottom + 48),
         itemCount: paras.length + 2,
         itemBuilder: (_, i) {
           if (i == 0) {
@@ -520,8 +525,24 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
     }
   }
 
-  static const _pageTop = 28.0;
-  static const _pageBottom = 40.0;
+  /// 시스템이 가린 곳 (상태바 · 내비게이션 바 · 독 · 노치). 메뉴를 띄워도 그대로라
+  /// 쪽 나눔이 흔들리지 않아요. 자동 맞춤을 끄면 0.
+  EdgeInsets get _safe {
+    if (!ns.fitToScreen) return EdgeInsets.zero;
+    final v = MediaQuery.viewPaddingOf(context);
+    final p = MediaQuery.paddingOf(context);
+    return EdgeInsets.fromLTRB(math.max(v.left, p.left), math.max(v.top, p.top),
+        math.max(v.right, p.right), math.max(v.bottom, p.bottom));
+  }
+
+  /// 지금 쪽 글 상자의 여백 (_pagedView에서 화면 크기에 맞춰 계산)
+  ({
+    double top,
+    double bottom,
+    double left,
+    double right,
+    double numberBottom
+  }) _ins = (top: 24, bottom: 46, left: 20, right: 20, numberBottom: 8);
 
   /// 한 쪽(쪽 번호 [i])의 글. [padding] 안에 그려요.
   Widget _pageText(int i, EdgeInsets padding) {
@@ -555,11 +576,13 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
   double get _gutter => math.max(28.0, ns.sidePadding);
 
   /// 펼침 [unit]의 화면 왼쪽/오른쪽 면 (종이 · 제본선 그림자 · 글)
-  Widget _spreadHalf(int unit, bool left, double top) {
+  Widget _spreadHalf(int unit, bool left) {
     final pages = spreadPages(unit, _pages.length, rtl: _rtl);
     final i = left ? pages.left : pages.right;
-    final pad = EdgeInsets.fromLTRB(left ? ns.sidePadding : _gutter / 2, top,
-        left ? _gutter / 2 : ns.sidePadding, _pageBottom);
+    // 두 면의 글 폭이 같게 바깥 여백은 큰 쪽(노치 등)에 맞춰요
+    final outer = math.max(_ins.left, _ins.right);
+    final pad = EdgeInsets.fromLTRB(left ? outer : _gutter / 2, _ins.top,
+        left ? _gutter / 2 : outer, _ins.bottom);
     return SpreadPaper(
       key: ValueKey('spread-$unit-${left ? 'L' : 'R'}'),
       left: left,
@@ -568,9 +591,9 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
     );
   }
 
-  Widget _spreadView(int unit, double top) => Row(children: [
-        Expanded(child: _spreadHalf(unit, true, top)),
-        Expanded(child: _spreadHalf(unit, false, top)),
+  Widget _spreadView(int unit) => Row(children: [
+        Expanded(child: _spreadHalf(unit, true)),
+        Expanded(child: _spreadHalf(unit, false)),
       ]);
 
   /// 쪽 번호 표시: 한 쪽 '3 / 20', 펼침 '3-4 / 20'
@@ -582,7 +605,11 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
   }
 
   Widget _pagedView(BoxConstraints c) {
-    final top = MediaQuery.paddingOf(context).top + _pageTop;
+    _ins = novelPageInsets(
+        safe: _safe,
+        fit: ns.fitToScreen,
+        vertical: ns.verticalPadding,
+        side: ns.sidePadding);
     _spread = useNovelSpread(
         flow: ns.flow,
         twoPage: ns.twoPageTurn,
@@ -590,12 +617,19 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
         height: c.maxHeight);
     // 펼침이면 한 면의 글 폭 = 화면 반 − 바깥 여백 − 제본선 쪽 여백 반
     final w = _spread
-        ? c.maxWidth / 2 - ns.sidePadding - _gutter / 2
-        : c.maxWidth - ns.sidePadding * 2;
-    final h = c.maxHeight - top - _pageBottom;
+        ? c.maxWidth / 2 - math.max(_ins.left, _ins.right) - _gutter / 2
+        : c.maxWidth - _ins.left - _ins.right;
     final scaler = MediaQuery.textScalerOf(context);
-    final key = '${book.path}|$chapter|${w.round()}|${h.round()}|$_spread|'
-        '${ns.fontSize}|${ns.lineHeight}|${ns.paragraphGap}|${scaler.scale(10)}';
+    // 실제로 글이 들어갈 높이 = 화면 − (상태바 + 위 여백) − (내비게이션 바 + 아래 여백 + 쪽 번호)
+    //                          − 반올림 · 글꼴 여유
+    final reserve = novelFitReserve(
+        fit: ns.fitToScreen,
+        lineHeightPx: scaler.scale(ns.fontSize) * ns.lineHeight);
+    final h = c.maxHeight - _ins.top - _ins.bottom - reserve;
+    // 글자 · 줄 간격 · 여백 · 화면 크기(회전) · 시스템 바가 바뀌면 키가 바뀌어 다시 나눠요
+    final key = '${book.path}|$chapter|${w.toStringAsFixed(1)}|'
+        '${h.toStringAsFixed(1)}|$_spread|${ns.fontSize}|${ns.lineHeight}|'
+        '${ns.paragraphGap}|${scaler.scale(10)}';
     if (key != _pagesKey) {
       final keep = _pendingOffset ?? (_pages.isEmpty ? 0.0 : offset);
       _pendingOffset = null;
@@ -604,11 +638,11 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
         _ch.paragraphs,
         style: ns.textStyle(),
         width: w,
-        // 글꼴 반올림 오차로 넘치지 않게 조금 여유
-        height: h - 4,
+        height: h,
         paragraphGap: ns.paragraphGap,
         title: _ch.title,
         titleStyle: _titleStyle,
+        titleGap: ns.fontSize * 1.2, // 화면의 제목 아래 여백과 똑같이
         textScaler: scaler,
       );
       final p = _pages.length <= 1 ? 0 : (keep * (_pages.length - 1)).round();
@@ -629,7 +663,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
             pager: _pager!,
             unitCount: _unitCount,
             rtl: _rtl,
-            half: (u, left) => _spreadHalf(u, left, top),
+            half: (u, left) => _spreadHalf(u, left),
           ),
         ),
       NotificationListener<ScrollNotification>(
@@ -663,11 +697,11 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
               reverse: _rtl,
               paper: ns.theme.background,
               child: _spread
-                  ? _spreadView(i, top)
+                  ? _spreadView(i)
                   : _pageText(
                       i,
                       EdgeInsets.fromLTRB(
-                          ns.sidePadding, top, ns.sidePadding, _pageBottom)),
+                          _ins.left, _ins.top, _ins.right, _ins.bottom)),
             );
           },
         ),
@@ -675,7 +709,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
       Positioned(
         left: 0,
         right: 0,
-        bottom: 12,
+        bottom: _ins.numberBottom, // 내비게이션 바 위
         child: IgnorePointer(
           child: Text(
             pageLabel,
@@ -870,6 +904,8 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
           child: Scaffold(
             backgroundColor: ns.theme.background,
             extendBodyBehindAppBar: true,
+            // 아래 메뉴가 떠도 본문 높이는 그대로 (쪽 나눔이 다시 계산돼 흔들리지 않게)
+            extendBody: true,
             appBar: _ui ? _appBar() : null,
             bottomNavigationBar: _ui ? _bottomBar() : null,
             body: LayoutBuilder(builder: (_, c) {
@@ -925,6 +961,27 @@ class NovelSettingsSheet extends StatelessWidget {
               14, (v) => ns.update((s) => s.sidePadding = v.roundToDouble())),
           _slider('문단 간격', ns.paragraphGap.toStringAsFixed(1), ns.paragraphGap,
               0, 1.5, 15, (v) => ns.update((s) => s.paragraphGap = v)),
+          _slider(
+              '위아래 여백',
+              '${ns.verticalPadding.round()}',
+              ns.verticalPadding,
+              8,
+              64,
+              14,
+              (v) => ns.update((s) => s.verticalPadding = v.roundToDouble()),
+              key: 'novel-vertical-padding'),
+          SwitchListTile(
+            key: const Key('novel-fit-to-screen'),
+            contentPadding: EdgeInsets.zero,
+            secondary: const Icon(Icons.fit_screen_outlined),
+            title: const Text('화면 높이 자동 맞춤 (잘림 방지)'),
+            subtitle: Text(ns.fitToScreen
+                ? '상태바 · 내비게이션 바 · 독을 비켜 쪽을 나누고, 마지막 줄에 여유를 둬요. '
+                    '글자 · 여백 · 화면 방향이 바뀌면 다시 맞춰요'
+                : '화면 끝까지 글을 채워요 (시스템 바가 글을 가릴 수 있어요)'),
+            value: ns.fitToScreen,
+            onChanged: (v) => ns.update((s) => s.fitToScreen = v),
+          ),
           const SizedBox(height: 8),
           const Text('배경'),
           const SizedBox(height: 6),

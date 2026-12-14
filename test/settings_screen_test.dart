@@ -94,6 +94,10 @@ void main() {
     expect(section('novel'), findsOneWidget);
     expect(find.byKey(const Key('settings-novel')), findsOneWidget);
 
+    await search('잘림 방지');
+    expect(section('novel'), findsOneWidget);
+    expect(find.byKey(const Key('novel-fit-to-screen')), findsOneWidget);
+
     await search('광고 차단');
     expect(section('web'), findsOneWidget);
 

@@ -64,6 +64,7 @@ String _norm(String s) =>
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _query = TextEditingController();
+
   /// 처음엔 다섯 묶음을 모두 접어 한눈에 보여요 (요약 한 줄씩)
   final Set<String> _open = {};
   static const _ids = ['reader', 'novel', 'input', 'web', 'data'];
@@ -432,7 +433,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             '${n.pageEffect.label}${n.rtl ? ' · 오→왼' : ''}',
         const [
           _Entry(
-            '소설 글자 크기 줄 간격 좌우 여백 문단 간격 배경 테마 기본 미색 세피아 다크 '
+            '소설 글자 크기 줄 간격 좌우 여백 위아래 상하 여백 문단 간격 화면 높이 자동 맞춤 잘림 방지 '
+            '배경 테마 기본 미색 세피아 다크 '
             '넘김 방식 세로 스크롤 좌우 페이지 한 번에 넘기기 1장 2장 2장씩 가로 2단 펼침 스프레드 '
             '넘기는 방향 오→왼 세로쓰기 넘김 효과 슬라이드 페이드 책장 TXT EPUB 웹소설',
             NovelSettingsSheet(key: Key('settings-novel'), embedded: true),
