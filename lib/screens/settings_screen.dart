@@ -162,7 +162,8 @@ class SettingsScreen extends StatelessWidget {
                 title: const Text('글자 · 줄 간격 · 여백 · 배경 · 넘김 방식'),
                 subtitle: Text('${n.fontSize.round()}pt · 줄 간격 '
                     '${n.lineHeight.toStringAsFixed(1)} · ${n.theme.label} · '
-                    '${n.flow.label}'),
+                    '${n.flow.label} · ${n.pagesPerTurn}장씩 · '
+                    '${n.pageEffect.label}'),
                 onTap: () => showModalBottomSheet(
                   context: context,
                   isScrollControlled: true,
@@ -171,6 +172,19 @@ class SettingsScreen extends StatelessWidget {
                 ),
               );
             },
+          ),
+          ListenableBuilder(
+            listenable: NovelSettings.instance,
+            builder: (context, _) => SwitchListTile(
+              key: const Key('settings-novel-two-page'),
+              secondary: const Icon(Icons.looks_two_outlined),
+              title: const Text('2장씩 넘기기'),
+              subtitle: const Text('좌우 페이지 모드에서 탭 · 키 · 휠 · 밀기 한 번에 2쪽 '
+                  '(끝 · 처음에선 거기서 멈춤, 리더에서 W)'),
+              value: NovelSettings.instance.twoPageTurn,
+              onChanged: (v) => NovelSettings.instance
+                  .update((s) => s.pagesPerTurn = v ? 2 : 1),
+            ),
           ),
           const _Header('가로 2쪽 보기 (이미지 뷰어 페이지 모드)'),
           ListTile(

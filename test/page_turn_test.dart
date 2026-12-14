@@ -307,20 +307,28 @@ void main() {
   });
 
   group('소설 리더 (좌우 페이지)', () {
-    NovelBook book() =>
-        NovelBook(path: '/t/effects.txt', title: '효과', chapters: [
+    var novelPath = '';
+    NovelBook book() => NovelBook(path: novelPath, title: '효과', chapters: [
           NovelChapter('1화', [
-            for (var i = 0; i < 80; i++)
+            for (var i = 0; i < 160; i++)
               '$i번째 문단. 주인공은 천천히 길을 걸으며 오래된 기억을 떠올렸다. 바람이 불었다.'
           ]),
           const NovelChapter('2화', ['두 번째 화']),
         ]);
+
+    int total(WidgetTester t) => int.parse(t
+        .widget<Text>(find.byKey(const Key('novel-page-number')))
+        .data!
+        .split('/')
+        .last
+        .trim());
 
     Future<NovelReaderScreenState> open(WidgetTester t) async {
       t.view.physicalSize = const Size(600, 900);
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.reset);
       ns.update((s) => s.flow = NovelFlow.paged);
+      novelPath = '/t/effects-${n++}.txt'; // 앞 테스트가 닫히며 저장한 위치가 섞이지 않게
       await t.pumpWidget(MaterialApp(home: NovelReaderScreen(book: book())));
       await t.pump();
       await t.pump();
@@ -340,7 +348,7 @@ void main() {
         expect(pagerPos(t), 4);
         expect(find.textContaining('5 / '), findsOneWidget);
         await t.pump(const Duration(milliseconds: 500));
-        expect(ns.position('/t/effects.txt').offset, greaterThan(0));
+        expect(ns.position(novelPath).offset, greaterThan(0));
         expect(t.takeException(), isNull);
       });
     }
@@ -354,6 +362,140 @@ void main() {
       await t.pumpAndSettle();
       expect(st.chapter, 1);
       expect(st.page, 0);
+    });
+
+    for (final effect in PageTurnEffect.values) {
+      testWidgets('2장씩 · ${effect.label}: → 연타 3번 = 6쪽, ← 한 번 = 4쪽', (t) async {
+        ns.update((s) => s
+          ..pageEffect = effect
+          ..pagesPerTurn = 2);
+        final st = await open(t);
+        expect(total(t), greaterThan(8));
+        for (var i = 0; i < 3; i++) {
+          await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+          await t.pump(const Duration(milliseconds: 25));
+        }
+        expect(st.page, 6);
+        await t.pumpAndSettle();
+        expect(pagerPos(t), 6);
+        expect(find.textContaining('7 / '), findsOneWidget);
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await t.pumpAndSettle();
+        expect(pagerPos(t), 4);
+        await t.pump(const Duration(milliseconds: 500));
+        final pos = ns.position(novelPath);
+        expect(pos.offset, closeTo(4 / (total(t) - 1), 1e-3));
+        expect(t.takeException(), isNull);
+      });
+    }
+
+    testWidgets('2장씩: 끝에 1장만 남으면 마지막 쪽에서 멈춤 → 다음 넘김에 다음 화', (t) async {
+      ns.update((s) => s
+        ..pageEffect = PageTurnEffect.flip
+        ..pagesPerTurn = 2);
+      final st = await open(t);
+      final last = total(t) - 1;
+      // 마지막 쪽 바로 앞(남은 쪽 1장)으로
+      st.next();
+      await t.pumpAndSettle();
+      await t.sendKeyEvent(LogicalKeyboardKey.end);
+      await t.pumpAndSettle();
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft); // last - 2
+      await t.pumpAndSettle();
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight); // 다시 last
+      await t.pumpAndSettle();
+      expect(st.page, last);
+      // last-1에서 → : 범위를 넘지 않고 last
+      st.goChapter(0, offset: (last - 1) / last);
+      await t.pumpAndSettle();
+      expect(st.page, last - 1);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await t.pumpAndSettle();
+      expect(st.page, last);
+      expect(st.chapter, 0);
+      expect(pagerPos(t), last);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await t.pumpAndSettle();
+      expect(st.chapter, 1);
+      expect(st.page, 0);
+      // 다음 화 첫 쪽에서 ← = 앞 화 마지막 쪽
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.pumpAndSettle();
+      expect(st.chapter, 0);
+      expect(st.page, last);
+    });
+
+    testWidgets('2장씩: 처음 쪽 근처에선 첫 쪽에서 멈춤', (t) async {
+      ns.update((s) => s..pagesPerTurn = 2);
+      final st = await open(t);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await t.pumpAndSettle();
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.pumpAndSettle();
+      expect(st.page, 0);
+      // 1쪽(두 번째)에서 ← → 0쪽 (−1로 넘어가지 않음)
+      st.goChapter(0, offset: 1 / (total(t) - 1));
+      await t.pumpAndSettle();
+      expect(st.page, 1);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.pumpAndSettle();
+      expect(st.page, 0);
+      expect(st.chapter, 0);
+      expect(pagerPos(t), 0);
+    });
+
+    testWidgets('2장씩: 탭 존 · Space · PgUp · 휠 · 손가락 밀기 모두 2쪽', (t) async {
+      ns.update((s) => s
+        ..pageEffect = PageTurnEffect.slide
+        ..pagesPerTurn = 2);
+      final st = await open(t);
+      await t.tapAt(const Offset(560, 450)); // 오른쪽 칸 = 다음
+      await t.pumpAndSettle();
+      expect(st.page, 2);
+      await t.sendKeyEvent(LogicalKeyboardKey.space);
+      await t.pumpAndSettle();
+      expect(st.page, 4);
+      await t.sendKeyEvent(LogicalKeyboardKey.pageUp);
+      await t.pumpAndSettle();
+      expect(st.page, 2);
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      await t.sendEventToBinding(pointer.hover(const Offset(300, 450)));
+      await t.sendEventToBinding(pointer.scroll(const Offset(0, 100),
+          timeStamp: const Duration(seconds: 5)));
+      await t.pumpAndSettle();
+      expect(st.page, 4);
+      // 손가락으로 왼쪽으로 밀기: 한 쪽 넘어간 뒤 한 쪽 더 이어서
+      await t.fling(find.byType(PageView), const Offset(-400, 0), 1500);
+      await t.pumpAndSettle();
+      expect(st.page, 6);
+      expect(pagerPos(t), 6);
+      // 오른쪽으로 밀기 = 2쪽 뒤로
+      await t.fling(find.byType(PageView), const Offset(400, 0), 1500);
+      await t.pumpAndSettle();
+      expect(st.page, 4);
+      expect(pagerPos(t), 4);
+    });
+
+    testWidgets('2장씩 설정: 보기 시트 · W 키 · 저장, 1장으로 되돌리면 1쪽씩', (t) async {
+      ns.update((s) => s.pagesPerTurn = 1);
+      final st = await open(t);
+      st.showSettings();
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.byKey(const Key('novel-pages-per-turn')));
+      await t.tap(find.text('2장'));
+      await t.pump();
+      expect(ns.pagesPerTurn, 2);
+      await ns.load();
+      expect(ns.pagesPerTurn, 2);
+      Navigator.of(t.element(find.byType(NovelSettingsSheet))).pop();
+      await t.pumpAndSettle();
+      await t.sendKeyEvent(LogicalKeyboardKey.keyW);
+      await t.pump();
+      expect(ns.pagesPerTurn, 1);
+      expect(find.text('1장씩 넘겨요.'), findsOneWidget);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await t.pumpAndSettle();
+      expect(st.page, 1);
     });
 
     testWidgets('E 키로 효과 바꾸기 · 설정 시트에서 고르기 · 저장', (t) async {

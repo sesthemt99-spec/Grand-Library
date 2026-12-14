@@ -27,7 +27,7 @@ abstract class NovelChapterSource {
 /// - 터치존(설정 > 터치존을 그대로 사용), 키보드 · 마우스, 북마크, 눈 보호 필터, 화면 켜짐 유지
 /// - 키보드: ←/→ 쪽(스크롤 모드는 한 화면), ↑/↓ 조금, Space/PgDn · Shift+Space/PgUp 한 화면,
 ///   Home/End 화의 처음/끝, [ / ] 또는 P/N 이전/다음 화, +/− 글자 크기,
-///   C 목차, B 북마크, V 넘김 방식, E 넘김 효과, T 배경 테마, M 메뉴, Esc 닫기
+///   C 목차, B 북마크, V 넘김 방식, E 넘김 효과, W 1장/2장씩 넘기기, T 배경 테마, M 메뉴, Esc 닫기
 class NovelReaderScreen extends StatefulWidget {
   final NovelBook book;
 
@@ -215,10 +215,35 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
     _report();
   }
 
+  /// 한 번에 넘길 쪽 수 (설정: 1장 / 2장)
+  int get _step => ns.twoPageTurn ? 2 : 1;
+
+  /// 손가락으로 밀어 넘긴 경우: PageView는 한 쪽만 움직이므로,
+  /// 2장씩 넘기기면 멈춘 뒤 같은 방향으로 한 쪽 더 (넘김 효과로) 이어 가요.
+  int? _dragFrom;
+  void _twoPageDrag(ScrollNotification n) {
+    if (n is ScrollStartNotification && n.dragDetails != null) {
+      _dragFrom = page;
+      return;
+    }
+    if (n is! ScrollEndNotification || _dragFrom == null) return;
+    final from = _dragFrom!;
+    _dragFrom = null;
+    final pager = _pager;
+    if (!ns.twoPageTurn || pager == null || !pager.hasClients) return;
+    final landed = (pager.page ?? from.toDouble()).round();
+    final dir = landed - from;
+    if (dir.abs() != 1) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !(_turner?.busy ?? true)) _turnTo(landed + dir);
+    });
+  }
+
   void next() {
     if (_paged) {
+      // 2장씩: 남은 쪽이 1장뿐이면 마지막 쪽에서 멈추고, 그다음 넘김에 다음 화로
       if (page < _pages.length - 1) {
-        _turnTo(page + 1);
+        _turnTo(page + _step);
       } else {
         goChapter(chapter + 1);
       }
@@ -230,7 +255,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
   void prev() {
     if (_paged) {
       if (page > 0) {
-        _turnTo(page - 1);
+        _turnTo(page - _step); // 첫 쪽보다 앞으로는 안 가요 (_turnTo가 범위 안으로)
       } else if (chapter > 0) {
         goChapter(chapter - 1, offset: 1);
       } else {
@@ -298,6 +323,12 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
         .values[(ns.pageEffect.index + 1) % PageTurnEffect.values.length];
     ns.update((s) => s.pageEffect = next);
     _toast('넘김 효과: ${next.label}');
+  }
+
+  /// W: 1장 ↔ 2장씩 넘기기
+  void _togglePagesPerTurn() {
+    ns.update((s) => s.pagesPerTurn = s.twoPageTurn ? 1 : 2);
+    _toast(ns.twoPageTurn ? '2장씩 넘겨요.' : '1장씩 넘겨요.');
   }
 
   void _toggleFlow() => ns.update((s) =>
@@ -483,6 +514,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
       NotificationListener<ScrollNotification>(
         onNotification: (n) {
           _turner?.handleScroll(n);
+          _twoPageDrag(n);
           return false;
         },
         child: PageView.builder(
@@ -711,6 +743,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
           const SingleActivator(LogicalKeyboardKey.keyV): _toggleFlow,
           const SingleActivator(LogicalKeyboardKey.keyT): _cycleTheme,
           const SingleActivator(LogicalKeyboardKey.keyE): _cycleEffect,
+          const SingleActivator(LogicalKeyboardKey.keyW): _togglePagesPerTurn,
           const SingleActivator(LogicalKeyboardKey.keyM): _toggleMenu,
           const SingleActivator(LogicalKeyboardKey.escape): () =>
               Navigator.of(context).maybePop(),
@@ -827,6 +860,25 @@ class NovelSettingsSheet extends StatelessWidget {
               ],
               selected: {ns.flow},
               onSelectionChanged: (v) => ns.update((s) => s.flow = v.first),
+            ),
+            const SizedBox(height: 12),
+            const Text('한 번에 넘기기 (좌우 페이지)'),
+            const SizedBox(height: 6),
+            SegmentedButton<int>(
+              key: const Key('novel-pages-per-turn'),
+              segments: const [
+                ButtonSegment(
+                    value: 1,
+                    label: Text('1장'),
+                    icon: Icon(Icons.looks_one_outlined)),
+                ButtonSegment(
+                    value: 2,
+                    label: Text('2장'),
+                    icon: Icon(Icons.looks_two_outlined)),
+              ],
+              selected: {ns.pagesPerTurn},
+              onSelectionChanged: (v) =>
+                  ns.update((s) => s.pagesPerTurn = v.first),
             ),
             const SizedBox(height: 12),
             PageEffectPicker(

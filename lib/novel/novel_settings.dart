@@ -58,6 +58,10 @@ class NovelSettings extends ChangeNotifier {
   NovelFlow flow = NovelFlow.scroll;
   PageTurnEffect pageEffect = PageTurnEffect.slide; // 좌우 페이지 모드 넘김 효과
 
+  /// 좌우 페이지 모드에서 한 번에 넘기는 쪽 수 (1 또는 2)
+  int pagesPerTurn = 1;
+  bool get twoPageTurn => pagesPerTurn == 2;
+
   Future<void> load() async {
     _p = await SharedPreferences.getInstance();
     fontSize = (_p.getDouble('novel.fontSize') ?? 18).clamp(14, 32);
@@ -69,6 +73,7 @@ class NovelSettings extends ChangeNotifier {
     flow = NovelFlow.values[
         (_p.getInt('novel.flow') ?? 0).clamp(0, NovelFlow.values.length - 1)];
     pageEffect = PageTurnEffect.parse(_p.getString('novel.pageEffect'));
+    pagesPerTurn = (_p.getInt('novel.pagesPerTurn') ?? 1) == 2 ? 2 : 1;
   }
 
   void update(void Function(NovelSettings s) change) {
@@ -83,7 +88,9 @@ class NovelSettings extends ChangeNotifier {
     _p.setDouble('novel.paragraphGap', paragraphGap);
     _p.setInt('novel.theme', theme.index);
     _p.setInt('novel.flow', flow.index);
+    pagesPerTurn = pagesPerTurn == 2 ? 2 : 1;
     _p.setString('novel.pageEffect', pageEffect.name);
+    _p.setInt('novel.pagesPerTurn', pagesPerTurn);
     notifyListeners();
   }
 
