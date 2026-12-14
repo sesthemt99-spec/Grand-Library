@@ -507,8 +507,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
               controller: _pager,
               reverse: _rtl,
               itemCount: _unitCount,
-              // 확대 중에는 옆으로 밀어도 페이지가 넘어가지 않게
-              physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
+              // 확대 중에는 옆으로 밀어도 페이지가 넘어가지 않게.
+              // 손을 떼면 손가락 속도를 이어 받아 효과에 맞춘 스프링으로 안착
+              physics: _zoomed
+                  ? const NeverScrollableScrollPhysics()
+                  : PageTurnPhysics(s.pageEffect),
+              // 쪽 맞춤은 PageTurnPhysics가 직접 (PageView 기본 물리로 덮어쓰지 않게)
+              pageSnapping: false,
               onPageChanged: (i) {
                 // 버튼 · 키 · 탭으로 넘기는 중이면 중간 쪽은 무시 (_page는 이미 목표)
                 if (_turner.busy) return;
