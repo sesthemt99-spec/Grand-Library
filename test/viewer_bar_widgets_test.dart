@@ -57,12 +57,12 @@ void main() {
       await t.pumpWidget(_wrap(ReturnButton(
           label: '원피스 목록', toList: true, showText: false, onPressed: () {})));
       expect(find.byIcon(Icons.view_list_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.exit_to_app_rounded), findsNothing);
+      expect(find.byIcon(Icons.arrow_circle_left_outlined), findsNothing);
       expect(find.byTooltip('작품 목록 "원피스 목록"(으)로 돌아가기'), findsOneWidget);
 
       await t.pumpWidget(_wrap(ReturnButton(
           label: '북마크', toList: false, showText: false, onPressed: () {})));
-      expect(find.byIcon(Icons.exit_to_app_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_circle_left_outlined), findsOneWidget);
       expect(find.byIcon(Icons.view_list_rounded), findsNothing);
       expect(find.byIcon(Icons.close), findsNothing);
       expect(find.byTooltip('뷰어를 닫고 "북마크"(으)로 나가기'), findsOneWidget);
@@ -84,6 +84,111 @@ void main() {
       expect(t.getSize(find.byType(ReturnButton)).width, lessThan(240));
       await t.tap(find.byType(ReturnButton));
       expect(pressed, 1);
+    });
+  });
+
+  group('상단 바 배치 (ViewerTopBar)', () {
+    test('폭이 줄어들 때 줄이는 순서', () {
+      final p1280 = planTopBar(1280), p600 = planTopBar(600);
+      final p440 = planTopBar(440), p360 = planTopBar(360);
+      expect(
+          p1280.returnText && !p1280.compact && !p1280.refreshInMenu, isTrue);
+      // 1) 이름 글자부터 숨김
+      expect(p600.returnText, isFalse);
+      expect(p600.compact, isFalse);
+      // 2) 그다음 촘촘하게
+      expect(p440.compact, isTrue);
+      expect(p440.refreshInMenu, isFalse);
+      // 3) 마지막에 새로고침을 메뉴로, 주소 줄 숨김
+      expect(p360.refreshInMenu, isTrue);
+      expect(p360.showHost, isFalse);
+    });
+
+    Future<void> pumpBar(WidgetTester t, double width,
+        {String title = '아주 긴 웹툰 회차 제목 - 1234화 특별편 (작가의 말 포함) 정말 길다',
+        bool toList = false}) async {
+      t.view.physicalSize = Size(width, 800);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(MaterialApp(
+        home: Scaffold(
+          appBar: AppBar(
+            automaticallyImplyLeading: false,
+            titleSpacing: 0,
+            title: ViewerTopBar(
+              navCurrent: 12,
+              navTotal: 128,
+              title: title,
+              host: 'comic.example.com',
+              canBack: true,
+              canForward: true,
+              onBack: () {},
+              onForward: () {},
+              returnLabel: '서비스 목록',
+              returnToList: toList,
+              onReturn: () {},
+              onRefresh: () {},
+              bookmarked: false,
+              onBookmark: () {},
+              menu: (inMenu) => PopupMenuButton<String>(
+                key: ValueKey('menu-$inMenu'),
+                itemBuilder: (_) => const [],
+              ),
+            ),
+          ),
+        ),
+      ));
+    }
+
+    for (final w in [320.0, 360.0, 400.0, 600.0, 800.0, 1024.0, 1280.0]) {
+      testWidgets('폭 ${w.toInt()}: 넘침 없음 · 배지와 버튼이 겹치지 않음', (t) async {
+        await pumpBar(t, w);
+        expect(t.takeException(), isNull);
+        final badge = t.getRect(find.byType(NavPositionBadge));
+        final title = t.getRect(find.byKey(const ValueKey('top-bar-title')));
+        final actions =
+            t.getRect(find.byKey(const ValueKey('top-bar-actions')));
+        expect(badge.right, lessThanOrEqualTo(title.left));
+        expect(title.right, lessThanOrEqualTo(actions.left));
+        expect(actions.right, lessThanOrEqualTo(w));
+        // 버튼 터치 영역: 넓으면 48, 좁으면 40 이상
+        final min = planTopBar(w).compact ? 40.0 : 48.0;
+        for (final e in find
+            .descendant(
+                of: find.byKey(const ValueKey('top-bar-actions')),
+                matching: find.byType(IconButton))
+            .evaluate()) {
+          final r = t.getRect(find.byWidget(e.widget));
+          expect(r.height, greaterThanOrEqualTo(min - 0.5));
+        }
+        // 제목은 말줄임
+        final text = t.widget<Text>(find.textContaining('아주 긴 웹툰'));
+        expect(text.overflow, TextOverflow.ellipsis);
+        // 새로고침은 좁을 때만 메뉴로
+        expect(find.byTooltip('새로고침'),
+            planTopBar(w).refreshInMenu ? findsNothing : findsOneWidget);
+      });
+    }
+
+    testWidgets('아이콘 크기 통일 (24)과 돌아가기 아이콘 구분', (t) async {
+      await pumpBar(t, 1280);
+      final icons = t
+          .widgetList<IconButton>(find.descendant(
+              of: find.byKey(const ValueKey('top-bar-actions')),
+              matching: find.byType(IconButton)))
+          .toList();
+      expect(icons, isNotEmpty);
+      for (final b in icons) {
+        expect(b.iconSize, ViewerTopBar.iconSize);
+      }
+      final exit =
+          t.widget<Icon>(find.byIcon(Icons.arrow_circle_left_outlined));
+      expect(exit.size, ViewerTopBar.iconSize);
+      expect(find.text('서비스 목록'), findsOneWidget); // 넓은 화면은 이름까지
+
+      await pumpBar(t, 1280, toList: true);
+      expect(find.byIcon(Icons.view_list_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_circle_left_outlined), findsNothing);
     });
   });
 }
