@@ -156,6 +156,7 @@ class PageTurner {
 
   int? _target;
   bool _animating = false;
+  bool _retrying = false;
   int _gen = 0;
   PageTurnEffect _effect = PageTurnEffect.slide;
   int _count = 0;
@@ -224,7 +225,20 @@ class PageTurner {
       {required int count, double? velocity}) {
     if (count <= 0) return;
     page = page.clamp(0, count - 1);
-    if (!pager.hasClients || !pager.position.haveDimensions) return;
+    if (!pager.hasClients || !pager.position.haveDimensions) {
+      // 아직 자리 잡기 전(화면 크기가 막 바뀜 등): 버리지 말고 다음 프레임에 한 번 더
+      if (!_retrying) {
+        _retrying = true;
+        final p = page;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _retrying = false;
+          if (pager.hasClients && pager.position.haveDimensions) {
+            go(p, effect, count: count, velocity: velocity);
+          }
+        });
+      }
+      return;
+    }
     _effect = effect;
     _count = count;
     ++_gen;
