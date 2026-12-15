@@ -175,6 +175,14 @@ class NovelSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 줄 높이를 '글자 크기 × 줄 간격'으로 딱 고정 (글꼴 · 대체 글꼴 · 이모지가 섞여도 같은 줄 높이).
+  /// 쪽을 나눌 때와 화면에 그릴 때 똑같이 써서 줄이 어긋나 반쯤 잘리지 않게 해요.
+  static StrutStyle strutFor(TextStyle s) => StrutStyle(
+        fontSize: s.fontSize,
+        height: s.height,
+        forceStrutHeight: true,
+      );
+
   /// 본문 글자 모양. inherit: false — 화면에 그릴 때와 쪽을 나눌 때(TextPainter)
   /// 똑같은 모양으로 재야 줄 높이가 어긋나지 않아요 (화면의 기본 글자 모양이 섞이지 않게).
   TextStyle textStyle() => TextStyle(
