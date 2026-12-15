@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -93,7 +94,16 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
 
   @override
   void didChangeMetrics() {
-    if (_paged) _relayoutPending = true;
+    if (_paged) {
+      _relayoutPending = true;
+    } else {
+      // 스크롤 보기: 접고 펴거나 돌리면 줄 위치가 바뀌니, 자리 잡은 뒤 다시 맞춰요
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_scrollClip != null) setState(() => _scrollClip = null);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _settleScroll());
+      });
+    }
   }
 
   /// 크기가 바뀌는 중이면 넘김을 모아 두기. 모았으면 true.
@@ -367,8 +377,14 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
       }
       return;
     }
-    final step = pos.viewportDimension * 0.9 * dir;
-    _scroll.animateTo((pos.pixels + step).clamp(0.0, pos.maxScrollExtent),
+    // 다음: 아래쪽에 반쯤 걸린 줄이 새 화면 첫 줄로 (줄을 건너뛰거나 반 줄 걸치지 않게).
+    // 이전: 한 화면 위로 간 뒤 멈추면 가까운 줄 경계로 맞춰요.
+    final lineStep = dir > 0 ? _lineStepTarget() : null;
+    final lh = ns.fontSize * ns.lineHeight;
+    final to = lineStep ??
+        pos.pixels +
+            (pos.viewportDimension - lh).clamp(lh, double.infinity) * dir;
+    _scroll.animateTo(to.clamp(0.0, pos.maxScrollExtent),
         duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
   }
 
@@ -488,6 +504,103 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
   TextStyle get _titleStyle => ns.textStyle().copyWith(
       fontSize: ns.fontSize * 1.3, fontWeight: FontWeight.bold, height: 1.4);
 
+  /// 본문 · 제목 한 덩어리. 쪽을 나눌 때(paginate)와 똑같이 고정 줄 높이 · 언어 · 배율로 그려
+  /// 줄 바꿈 위치와 줄 높이가 어긋나지 않게 해요 (어긋나면 아래 줄이 반쯤 잘려요).
+  Widget _text(String text, {bool title = false}) {
+    final style = title ? _titleStyle : ns.textStyle();
+    return Text(
+      text,
+      style: style,
+      strutStyle: NovelSettings.strutFor(style),
+      locale: Localizations.maybeLocaleOf(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+  }
+
+  /// 스크롤 보기 영역 (상태바와 내비게이션 바 사이)
+  final _scrollViewport = GlobalKey();
+
+  /// 멈춰 있을 때 아래쪽 반쯤 걸린 줄을 가리는 높이 (스크롤 중엔 null)
+  double? _scrollClip;
+
+  /// 스크롤 보기에서 그려진 본문 · 제목 줄들의 [위, 아래] (내용 좌표).
+  /// 줄 높이는 고정(strut)이라 문단 위치 + k × 줄 높이로 정확히 나와요.
+  List<(double, double)> scrollLines() {
+    final box =
+        _scrollViewport.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || !_scroll.hasClients) return const [];
+    final off = _scroll.offset;
+    final body = ns.fontSize, title = ns.fontSize * 1.3;
+    final out = <(double, double)>[];
+    void visit(RenderObject o) {
+      if (o is RenderParagraph) {
+        final st = o.text is TextSpan ? (o.text as TextSpan).style : null;
+        final fs = st?.fontSize, hh = st?.height;
+        if (o.hasSize &&
+            fs != null &&
+            hh != null &&
+            (fs == body || fs == title)) {
+          // 줄 높이는 고정이니 (대략 줄 수로 나눠) 실제 그려진 높이에서 정확히 구해요
+          final n = math.max(
+              1, (o.size.height / (o.textScaler.scale(fs) * hh)).round());
+          final lh = o.size.height / n;
+          final top = o.localToGlobal(Offset.zero, ancestor: box).dy + off;
+          for (var k = 0; k < n; k++) {
+            out.add((top + k * lh, top + (k + 1) * lh));
+          }
+        }
+        return;
+      }
+      o.visitChildren(visit);
+    }
+
+    box.visitChildren(visit);
+    out.sort((a, b) => a.$1.compareTo(b.$1));
+    return out;
+  }
+
+  /// 스크롤이 멈추면: 위쪽에 반쯤 걸린 줄이 있으면 가까운 줄 경계로 살짝 맞추고,
+  /// 아래쪽에 반쯤 걸린 줄은 가려서 온전한 줄만 보이게 해요.
+  void _settleScroll() {
+    if (!mounted || !_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final lines = scrollLines();
+    final off = pos.pixels;
+    for (final (a, b) in lines) {
+      if (a < off - 0.5 && b > off + 0.5) {
+        final to = (off - a <= b - off ? a : b)
+            .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+        if ((to - off).abs() > 0.5) {
+          _scroll.animateTo(to,
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOutCubic);
+          return; // 맞춘 뒤 다시 멈추면 아래쪽을 가려요
+        }
+        break;
+      }
+    }
+    final bottom = off + pos.viewportDimension;
+    double? clip;
+    for (final (a, b) in lines) {
+      if (a < bottom - 0.5 && b > bottom + 0.5) {
+        clip = a - off;
+        break;
+      }
+    }
+    if (clip != _scrollClip) setState(() => _scrollClip = clip);
+  }
+
+  /// 한 화면 넘길 목표: 아래쪽에 반쯤 걸린(또는 바로 다음) 줄이 새 화면 첫 줄이 되게
+  double? _lineStepTarget() {
+    if (!_scroll.hasClients) return null;
+    final off = _scroll.offset;
+    final bottom = off + _scroll.position.viewportDimension;
+    for (final (a, b) in scrollLines()) {
+      if (b > bottom + 0.5 && a > off + 1) return a;
+    }
+    return null;
+  }
+
   Widget _scrollView() {
     final style = ns.textStyle();
     final gap = ns.fontSize * ns.paragraphGap;
@@ -500,31 +613,36 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
       // 새 화는 새 스크롤로 (예전 위치가 남지 않게)
       final old = _scroll;
       _scroll = ScrollController();
+      _scrollClip = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         old.dispose();
         _jumpScrollTo(target, 0);
       });
     }
-    return NotificationListener<ScrollEndNotification>(
-      onNotification: (_) {
-        _report();
+    final safe = _safe;
+    final list = NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n is ScrollStartNotification && _scrollClip != null) {
+          setState(() => _scrollClip = null); // 움직이는 동안은 가리지 않음
+        }
+        if (n is ScrollEndNotification) {
+          _report();
+          WidgetsBinding.instance.addPostFrameCallback((_) => _settleScroll());
+        }
         return false;
       },
       child: ListView.builder(
         key: ValueKey('scroll-${book.path}-$chapter'),
         controller: _scroll,
-        // 상태바 · 내비게이션 바(독)에 첫 줄 · 마지막 줄이 가리지 않게
-        padding: EdgeInsets.fromLTRB(
-            ns.sidePadding + _safe.left,
-            _safe.top + ns.verticalPadding,
-            ns.sidePadding + _safe.right,
-            _safe.bottom + 48),
+        // 보기 영역이 이미 상태바 · 내비게이션 바 사이라 여기선 위아래 여백만
+        padding: EdgeInsets.fromLTRB(ns.sidePadding + safe.left,
+            ns.verticalPadding, ns.sidePadding + safe.right, 48),
         itemCount: paras.length + 2,
         itemBuilder: (_, i) {
           if (i == 0) {
             return Padding(
               padding: EdgeInsets.only(bottom: ns.fontSize * 1.2),
-              child: Text(_ch.title, style: _titleStyle),
+              child: _text(_ch.title, title: true),
             );
           }
           if (i == paras.length + 1) {
@@ -540,15 +658,25 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
                       )
                     : Text('— 끝 —',
                         style: style.copyWith(
+                            fontSize: ns.fontSize * 0.9,
                             color: ns.theme.text.withValues(alpha: 0.5))),
               ),
             );
           }
           return Padding(
             padding: EdgeInsets.only(top: i == 1 ? 0 : gap),
-            child: Text(paras[i - 1], style: style),
+            child: _text(paras[i - 1]),
           );
         },
+      ),
+    );
+    // 본문은 상태바와 내비게이션 바(독) 사이에서만 보여요 (바 밑으로 반쯤 걸린 줄이 비치지 않게)
+    return Padding(
+      padding: EdgeInsets.only(top: safe.top, bottom: safe.bottom),
+      child: ClipRect(
+        key: const Key('novel-scroll-viewport'),
+        clipper: _scrollClip == null ? null : _TopClipper(_scrollClip!),
+        child: SizedBox.expand(key: _scrollViewport, child: list),
       ),
     );
   }
@@ -558,6 +686,8 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
     if (!mounted || !_scroll.hasClients) return;
     final max = _scroll.position.maxScrollExtent;
     _scroll.jumpTo((max * frac).clamp(0.0, max));
+    // 처음 연 화면도 줄 경계에 맞추고 아래 반쪽 줄을 가려요
+    WidgetsBinding.instance.addPostFrameCallback((_) => _settleScroll());
     if (frac > 0 && tries < 4) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_scroll.hasClients) return;
@@ -589,11 +719,11 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
 
   /// 한 쪽(쪽 번호 [i])의 글. [padding] 안에 그려요.
   Widget _pageText(int i, EdgeInsets padding) {
-    final style = ns.textStyle();
     final gap = ns.fontSize * ns.paragraphGap;
-    return ClipRect(
-      child: Padding(
-        padding: padding,
+    return Padding(
+      padding: padding,
+      // 글 상자 안만 잘라요 (여백 · 쪽 번호 자리에 글이 비치지 않게)
+      child: ClipRect(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -601,13 +731,13 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
               if (seg.isTitle)
                 Padding(
                   padding: EdgeInsets.only(bottom: ns.fontSize * 1.2),
-                  child: Text(seg.text, style: _titleStyle),
+                  child: _text(seg.text, title: true),
                 )
               else
                 Padding(
                   padding:
                       EdgeInsets.only(top: k == 0 || seg.continued ? 0 : gap),
-                  child: Text(seg.text, style: style),
+                  child: _text(seg.text),
                 ),
           ],
         ),
@@ -695,6 +825,9 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
         titleStyle: _titleStyle,
         titleGap: ns.fontSize * 1.2, // 화면의 제목 아래 여백과 똑같이
         textScaler: scaler,
+        strutStyle: NovelSettings.strutFor(ns.textStyle()),
+        titleStrut: NovelSettings.strutFor(_titleStyle),
+        locale: Localizations.maybeLocaleOf(context),
       );
       final p = _pages.length <= 1 ? 0 : (keep * (_pages.length - 1)).round();
       page = _firstOf(_unitOf(p)); // 펼침이면 그 쪽이 든 펼침의 첫 쪽
@@ -1190,4 +1323,15 @@ class NovelSettingsSheet extends StatelessWidget {
         ),
         SizedBox(width: 44, child: Text(value, textAlign: TextAlign.end)),
       ]);
+}
+
+/// 위에서부터 [height]까지만 보이게 자르기 (스크롤이 멈췄을 때 아래 반쪽 줄 가리기)
+class _TopClipper extends CustomClipper<Rect> {
+  final double height;
+  const _TopClipper(this.height);
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, size.width, height.clamp(0.0, size.height));
+  @override
+  bool shouldReclip(_TopClipper old) => old.height != height;
 }

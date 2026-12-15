@@ -23,15 +23,21 @@ List<List<PageSegment>> paginate(
   TextStyle? titleStyle,
   TextScaler textScaler = TextScaler.noScaling,
   double? titleGap,
+  StrutStyle? strutStyle,
+  StrutStyle? titleStrut,
+  Locale? locale,
 }) {
   if (width <= 0 || height <= 0) return [const []];
   final pages = <List<PageSegment>>[[]];
   var used = 0.0;
 
+  // 화면의 Text와 똑같은 조건(글자 모양 · 고정 줄 높이 · 언어 · 배율)으로 재요
   TextPainter layout(String text, TextStyle s) => TextPainter(
         text: TextSpan(text: text, style: s),
         textDirection: TextDirection.ltr,
         textScaler: textScaler,
+        strutStyle: identical(s, titleStyle) ? titleStrut : strutStyle,
+        locale: locale,
       )..layout(maxWidth: width);
 
   void newPage() {

@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.15.0';
-const int appBuild = 30;
+const String appVersion = '1.15.1';
+const int appBuild = 31;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.15.1', '소설 위 · 아래 줄 반쯤 잘림 해결', [
+    '좌우 페이지: 줄 높이를 고정해 쪽 나누기와 실제 화면이 꼭 같게 — 남는 높이로 윗줄 · 아랫줄이 반쯤 걸리지 않고 온전한 줄 단위로 끊어요',
+    '세로 스크롤: 본문이 상태바 · 내비게이션 바 밑으로 비치지 않고, 멈추면 맨 윗줄을 줄 경계에 맞추고 아래 반쪽 줄은 가려요',
+    '한 화면 넘기기는 아래에 걸린 줄이 새 화면 첫 줄로 (줄을 건너뛰지 않음) · 폴드 전면/펼침 · 1장/2장 전환에도 그대로',
+  ]),
   PatchNote('1.15.0', '폴더블 화면별 보기 설정', [
     '전면 화면(접힘)과 펼친 화면(대화면)이 넘김 방식 · 1장/2장 · 2쪽 보기 · 넘김 효과를 따로 써요',
     '처음 값: 전면은 1장씩, 펼친 화면은 2단 펼침 + 책장 넘기기. 접고 펴면 그 화면 설정으로 바로 바뀌어요',
