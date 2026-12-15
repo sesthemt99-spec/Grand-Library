@@ -36,10 +36,16 @@ int spreadIndexOf(List<List<int>> spreads, int page) {
 }
 
 /// 지금 화면에서 2쪽 보기를 쓸지
+/// '가로일 때'는 가로가 더 긴 화면, 또는 폴드 안쪽처럼 거의 정사각형인 큰 화면
+/// (가로 700 이상 · 가로 ≥ 세로 × 0.85), 또는 세로 접힘선 · 힌지가 있는 화면
 bool useSpread(SpreadMode mode,
-        {required double width, required double height}) =>
+        {required double width,
+        required double height,
+        bool verticalHinge = false}) =>
     switch (mode) {
       SpreadMode.off => false,
       SpreadMode.always => true,
-      SpreadMode.landscape => width > height,
+      SpreadMode.landscape => width > height ||
+          (width >= 700 && width >= height * 0.85) ||
+          (verticalHinge && width >= 600),
     };

@@ -317,7 +317,8 @@ void main() {
               tr.transform.storage[11] != 0 && tr.transform.storage[0] < 0.999),
           isNotEmpty);
       await t.pumpAndSettle();
-      expect(st.page, before + 2);
+      // 접은 전면 화면은 화면별 설정으로 1장씩 (v1.15)
+      expect(st.page, before + 1);
       expect(t.takeException(), isNull);
     });
 

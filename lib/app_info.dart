@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.14.0';
-const int appBuild = 29;
+const String appVersion = '1.15.0';
+const int appBuild = 30;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.15.0', '폴더블 화면별 보기 설정', [
+    '전면 화면(접힘)과 펼친 화면(대화면)이 넘김 방식 · 1장/2장 · 2쪽 보기 · 넘김 효과를 따로 써요',
+    '처음 값: 전면은 1장씩, 펼친 화면은 2단 펼침 + 책장 넘기기. 접고 펴면 그 화면 설정으로 바로 바뀌어요',
+    '설정 > 읽기 · 뷰어 / 소설 리더에서 켜고 끄기 · 화면별로 고치기 (보통 폰 · 태블릿은 예전처럼)',
+  ]),
   PatchNote('1.14.0', '폴더블 · 대화면 책장 넘기기', [
     '갤럭시 Z 폴드처럼 거의 정사각형인 큰 화면은 세워 들어도 2단 펼침, 세로 접힘선 · 힌지를 비켜 가운데 여백',
     '접기 · 펼치기 · 회전 직후 넘겨도 책장 넘기기 효과가 빠지지 않아요 (다시 나눈 뒤 이어서 넘김)',

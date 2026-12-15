@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../assist/assist_overlay.dart';
 import '../reader/page_turn.dart';
 import '../reader/reader_settings.dart';
+import '../reader/screen_profile.dart';
 import '../reader/tap_zones.dart';
 import 'book_spread.dart';
 import 'novel_book.dart';
@@ -154,8 +155,13 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
 
   void _onSettings() {
     if (!mounted) return;
-    // 글자 크기 · 여백 · 넘김 방식이 바뀌면 지금 위치(비율)를 기억했다가 다시 맞춰요.
-    // 배경 · 필터만 바뀌면 위치는 그대로.
+    _syncLayout();
+    setState(() {});
+  }
+
+  /// 글자 크기 · 여백 · 넘김 방식이 바뀌면(설정, 또는 폴더블을 접고 펴서 화면별 설정이
+  /// 바뀌면) 지금 위치(비율)를 기억했다가 다시 맞춰요. 배경 · 필터만 바뀌면 위치는 그대로.
+  void _syncLayout() {
     final sig = _sig();
     if (sig != _layoutSig) {
       _layoutSig = sig;
@@ -163,7 +169,6 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
       if (ns.flow != _shownFlow) _pagesKey = '';
       _shownFlow = ns.flow;
     }
-    setState(() {});
   }
 
   // ---------- 위치 ----------
@@ -260,7 +265,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
   // ---------- 펼침 (양쪽 두 면) ----------
   /// 지금 양쪽 펼침으로 보이는지 (2장씩 + 넓은 가로 화면, 마지막 화면 크기 기준)
   bool _spread = false;
-  bool get spread => _spread;
+  bool get spread => _paged && _spread;
   bool get _rtl => ns.rtl;
 
   /// PageView 한 칸 = 펼침이면 2쪽, 아니면 1쪽
@@ -909,6 +914,11 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
 
   @override
   Widget build(BuildContext context) {
+    // 폴더블: 지금 화면(전면 · 펼친)의 보기 설정으로. 접고 펴서 넘김 방식 · 2장 넘기기 ·
+    // 효과가 바뀌면 읽던 위치를 지키며 다시 나눠요 (화면 높이 자동 맞춤은 새 크기로 그대로)
+    ScreenProfiles.instance.observe(
+        MediaQuery.sizeOf(context), MediaQuery.displayFeaturesOf(context));
+    _syncLayout();
     return KeepScreenOn(
       child: CallbackShortcuts(
         bindings: {
@@ -1077,6 +1087,22 @@ class NovelSettingsSheet extends StatelessWidget {
             onSelectionChanged: (v) => ns.update((s) => s.flow = v.first),
           ),
           const SizedBox(height: 12),
+          if (ScreenProfiles.instance.perScreen)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(children: [
+                const Icon(Icons.devices_fold, size: 18),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${ScreenProfiles.instance.active.label}에만 적용돼요 '
+                    '(넘김 방식 · 1장/2장 · 넘김 효과)',
+                    key: const Key('novel-profile-label'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ]),
+            ),
           const Text('한 번에 넘기기 (좌우 페이지)'),
           const SizedBox(height: 6),
           SegmentedButton<int>(
