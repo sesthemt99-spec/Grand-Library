@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../assist/assist_overlay.dart';
 import '../assist/display_filter.dart';
+import '../novel/book_spread.dart';
 import 'local_book.dart';
 import 'page_turn.dart';
 import 'reader_settings.dart';
@@ -474,6 +475,33 @@ class _ReaderScreenState extends State<ReaderScreen> {
     ]);
   }
 
+  /// 2쪽 보기 + 책장 넘기기: 가운데 제본선을 축으로 한 장만 넘어가는 장면 (소설 펼침과 같은 방식)
+  bool get _bookScene => _byUnit && s.pageEffect == PageTurnEffect.flip;
+
+  /// 펼침 [unit]의 화면 왼쪽/오른쪽 면. 한 쪽뿐인 펼침(표지 · 마지막 쪽)은 실제 책처럼
+  /// 왼→오 책은 표지가 오른쪽 · 마지막 쪽이 왼쪽, 오→왼 책은 그 반대에 놓여요.
+  Widget _spreadHalf(int unit, bool left) {
+    final sp =
+        unit >= 0 && unit < _spreads.length ? _spreads[unit] : const <int>[];
+    int? page;
+    if (sp.length >= 2) {
+      final order = _rtl ? sp.reversed.toList() : sp;
+      page = left ? order[0] : order[1];
+    } else if (sp.length == 1) {
+      final onRight = (unit == 0) != _rtl;
+      if (left != onRight) page = sp.first;
+    }
+    return SpreadPaper(
+      key: ValueKey('img-spread-$unit-${left ? 'L' : 'R'}'),
+      left: left,
+      paper: Colors.black,
+      child: page == null
+          ? null
+          : _image(widget.book.pages[page],
+              alignment: left ? Alignment.centerRight : Alignment.centerLeft),
+    );
+  }
+
   Widget _image(BookPage pg,
       {BoxFit fit = BoxFit.contain, Alignment alignment = Alignment.center}) {
     Widget err(BuildContext _, Object __, StackTrace? ___) =>
@@ -498,42 +526,60 @@ class _ReaderScreenState extends State<ReaderScreen> {
         child: InteractiveViewer(
           transformationController: _zoom,
           maxScale: s.maxZoom,
-          child: NotificationListener<ScrollNotification>(
-            onNotification: (n) {
-              _turner.handleScroll(n);
-              return false;
-            },
-            child: PageView.builder(
-              controller: _pager,
-              reverse: _rtl,
-              itemCount: _unitCount,
-              // 확대 중에는 옆으로 밀어도 페이지가 넘어가지 않게.
-              // 손을 떼면 손가락 속도를 이어 받아 효과에 맞춘 스프링으로 안착
-              physics: _zoomed
-                  ? const NeverScrollableScrollPhysics()
-                  : PageTurnPhysics(s.pageEffect),
-              // 쪽 맞춤은 PageTurnPhysics가 직접 (PageView 기본 물리로 덮어쓰지 않게)
-              pageSnapping: false,
-              onPageChanged: (i) {
-                // 버튼 · 키 · 탭으로 넘기는 중이면 중간 쪽은 무시 (_page는 이미 목표)
-                if (_turner.busy) return;
-                _resetZoom();
-                final page = _firstOf(i.clamp(0, _unitCount - 1));
-                setState(() => _page = page);
-                s.saveLastPage(widget.book.path, page);
-                _turnElapsedMs = 0;
+          child: Stack(children: [
+            // 2쪽 보기 + 책장 넘기기: 펼친 책 장면을 깔고 PageView는 투명하게 (손가락 · 위치만)
+            if (_bookScene)
+              Positioned.fill(
+                child: BookFlipScene(
+                  key: ValueKey('img-book-$_unitCount-$_rtl'),
+                  pager: _pager,
+                  unitCount: _unitCount,
+                  rtl: _rtl,
+                  half: _spreadHalf,
+                ),
+              ),
+            NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                _turner.handleScroll(n);
+                return false;
               },
-              itemBuilder: (_, i) => PageTurnTransition(
-                pager: _pager,
-                index: i,
-                effect: s.pageEffect,
+              child: PageView.builder(
+                controller: _pager,
                 reverse: _rtl,
-                paper:
-                    s.pageEffect == PageTurnEffect.flip ? Colors.black : null,
-                child: _byUnit ? _spreadView(i) : _image(widget.book.pages[i]),
+                itemCount: _unitCount,
+                // 확대 중에는 옆으로 밀어도 페이지가 넘어가지 않게.
+                // 손을 떼면 손가락 속도를 이어 받아 효과에 맞춘 스프링으로 안착
+                physics: _zoomed
+                    ? const NeverScrollableScrollPhysics()
+                    : PageTurnPhysics(s.pageEffect),
+                // 쪽 맞춤은 PageTurnPhysics가 직접 (PageView 기본 물리로 덮어쓰지 않게)
+                pageSnapping: false,
+                onPageChanged: (i) {
+                  // 버튼 · 키 · 탭으로 넘기는 중이면 중간 쪽은 무시 (_page는 이미 목표)
+                  if (_turner.busy) return;
+                  _resetZoom();
+                  final page = _firstOf(i.clamp(0, _unitCount - 1));
+                  setState(() => _page = page);
+                  s.saveLastPage(widget.book.path, page);
+                  _turnElapsedMs = 0;
+                },
+                itemBuilder: (_, i) => _bookScene
+                    ? const SizedBox.expand()
+                    : PageTurnTransition(
+                        pager: _pager,
+                        index: i,
+                        effect: s.pageEffect,
+                        reverse: _rtl,
+                        paper: s.pageEffect == PageTurnEffect.flip
+                            ? Colors.black
+                            : null,
+                        child: _byUnit
+                            ? _spreadView(i)
+                            : _image(widget.book.pages[i]),
+                      ),
               ),
             ),
-          ),
+          ]),
         ),
       );
 

@@ -1,3 +1,5 @@
+import 'dart:ui' show DisplayFeature, DisplayFeatureType;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -129,19 +131,41 @@ class NovelSettings extends ChangeNotifier {
 }
 
 /// 펼침(양쪽 두 면)으로 보일 만큼 넓은 화면인지: 좌우 페이지 + 2장씩 넘기기이고,
-/// 가로가 세로보다 길며 [minWidth] 이상 (태블릿 가로 · PC 창). 아니면 한 쪽씩.
+/// - 가로가 [novelSpreadMinWidth] 이상이며 가로 ≥ 세로 × 0.85 (태블릿 가로 · PC 창 ·
+///   갤럭시 Z 폴드처럼 거의 정사각형인 안쪽 화면을 세워 들어도), 또는
+/// - 화면 가운데에 세로 접힘선 · 힌지가 있으면(폴더블을 펼친 상태) 가로 600 이상에서
+/// 아니면 한 쪽씩 (폰 · 태블릿 세로).
 const double novelSpreadMinWidth = 700;
+const double novelSpreadMinAspect = 0.85;
 
 bool useNovelSpread({
   required NovelFlow flow,
   required bool twoPage,
   required double width,
   required double height,
-}) =>
-    flow == NovelFlow.paged &&
-    twoPage &&
-    width > height &&
-    width >= novelSpreadMinWidth;
+  bool verticalHinge = false,
+}) {
+  if (flow != NovelFlow.paged || !twoPage) return false;
+  if (verticalHinge && width >= 600) return true;
+  return width >= novelSpreadMinWidth && width >= height * novelSpreadMinAspect;
+}
+
+/// 화면의 세로 접힘선 · 힌지 (폴더블을 펼쳤을 때 가운데 세로선). 없으면 null.
+/// 돌려주는 값은 그 너비(물리적 틈, 접힘선만 있으면 0).
+double? verticalHingeWidth(List<DisplayFeature> features, Size screen) {
+  for (final f in features) {
+    if (f.type != DisplayFeatureType.fold &&
+        f.type != DisplayFeatureType.hinge) {
+      continue;
+    }
+    final b = f.bounds;
+    // 세로로 길게(화면 높이 대부분) 지나가는 선
+    if (b.height >= screen.height * 0.8 && b.width <= screen.width * 0.2) {
+      return b.width;
+    }
+  }
+  return null;
+}
 
 /// 소설 쪽(한 면)의 글 상자 여백 계산. [safe]는 시스템이 가린 곳(상태바 · 내비게이션 바 ·
 /// 독 · 노치). [fit]이 켜져 있으면 그만큼 비켜서 글이 가려지거나 잘리지 않게 해요.

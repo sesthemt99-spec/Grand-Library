@@ -60,7 +60,8 @@ class NovelReaderScreen extends StatefulWidget {
   State<NovelReaderScreen> createState() => NovelReaderScreenState();
 }
 
-class NovelReaderScreenState extends State<NovelReaderScreen> {
+class NovelReaderScreenState extends State<NovelReaderScreen>
+    with WidgetsBindingObserver {
   final ns = NovelSettings.instance;
   final rs = ReaderSettings.instance;
 
@@ -82,6 +83,39 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
   /// 화를 바꾼 뒤 이동할 위치 (0~1, 1 = 끝)
   double? _pendingOffset;
 
+  /// 화면 크기가 바뀌었는데(접기 · 펼치기 · 회전 · 창 크기) 아직 쪽을 다시 나누기 전
+  bool _relayoutPending = false;
+
+  /// 그사이 들어온 넘김 (+ 다음, − 이전). 다시 나눈 뒤 넘김 효과와 함께 이어서 넘겨요
+  /// (예전엔 새 크기로 쪽을 나누며 효과 없이 바로 바뀌었어요)
+  int _queuedTurn = 0;
+
+  @override
+  void didChangeMetrics() {
+    if (_paged) _relayoutPending = true;
+  }
+
+  /// 크기가 바뀌는 중이면 넘김을 모아 두기. 모았으면 true.
+  bool _queueIfRelayout(int dir) {
+    if (!_paged || !_relayoutPending) return false;
+    _queuedTurn = (_queuedTurn + dir).clamp(-6, 6);
+    return true;
+  }
+
+  /// 쪽을 다시 나눈 뒤(새 PageView가 자리 잡은 다음 프레임) 모아 둔 넘김을 효과와 함께
+  void _flushQueuedTurns() {
+    _relayoutPending = false;
+    if (_queuedTurn == 0) return;
+    final q = _queuedTurn;
+    _queuedTurn = 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (var i = 0; i < q.abs(); i++) {
+        q > 0 ? next() : prev();
+      }
+    });
+  }
+
   Timer? _saveTimer;
 
   bool get _paged => ns.flow == NovelFlow.paged;
@@ -91,6 +125,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final pos = ns.position(book.path);
     chapter = pos.chapter.clamp(0, chapterCount - 1);
     _pendingOffset = pos.offset;
@@ -107,6 +142,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
     rs.removeListener(_onSettings);
     _scroll.dispose();
     _pager?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -260,6 +296,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
   }
 
   void next() {
+    if (_queueIfRelayout(1)) return;
     if (_paged && _spread) {
       // 펼침: 한 번에 한 펼침(2쪽). 마지막 펼침(1장만 남은 경우 포함)에서 한 번 더 = 다음 화
       final unit = _unitOf(page);
@@ -283,6 +320,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
   }
 
   void prev() {
+    if (_queueIfRelayout(-1)) return;
     if (_paged && _spread) {
       final unit = _unitOf(page);
       if (unit > 0) {
@@ -572,8 +610,12 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
     );
   }
 
-  /// 펼침의 안쪽(제본선 쪽) 여백
-  double get _gutter => math.max(28.0, ns.sidePadding);
+  /// 폴더블 가운데 세로 접힘선 · 힌지 너비 (없으면 null)
+  double? _hinge;
+
+  /// 펼침의 안쪽(제본선 쪽) 여백. 힌지에 물리적 틈이 있으면 그만큼 더 벌려
+  /// 글자가 접힘선에 걸리지 않게 해요.
+  double get _gutter => math.max(28.0, ns.sidePadding) + (_hinge ?? 0);
 
   /// 펼침 [unit]의 화면 왼쪽/오른쪽 면 (종이 · 제본선 그림자 · 글)
   Widget _spreadHalf(int unit, bool left) {
@@ -610,11 +652,14 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
         fit: ns.fitToScreen,
         vertical: ns.verticalPadding,
         side: ns.sidePadding);
+    _hinge = verticalHingeWidth(
+        MediaQuery.displayFeaturesOf(context), MediaQuery.sizeOf(context));
     _spread = useNovelSpread(
         flow: ns.flow,
         twoPage: ns.twoPageTurn,
         width: c.maxWidth,
-        height: c.maxHeight);
+        height: c.maxHeight,
+        verticalHinge: _hinge != null);
     // 펼침이면 한 면의 글 폭 = 화면 반 − 바깥 여백 − 제본선 쪽 여백 반
     final w = _spread
         ? c.maxWidth / 2 - math.max(_ins.left, _ins.right) - _gutter / 2
@@ -627,7 +672,8 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
         lineHeightPx: scaler.scale(ns.fontSize) * ns.lineHeight);
     final h = c.maxHeight - _ins.top - _ins.bottom - reserve;
     // 글자 · 줄 간격 · 여백 · 화면 크기(회전) · 시스템 바가 바뀌면 키가 바뀌어 다시 나눠요
-    final key = '${book.path}|$chapter|${w.toStringAsFixed(1)}|'
+    final key =
+        '${book.path}|$chapter|${w.toStringAsFixed(1)}|${_hinge ?? '-'}|'
         '${h.toStringAsFixed(1)}|$_spread|${ns.fontSize}|${ns.lineHeight}|'
         '${ns.paragraphGap}|${scaler.scale(10)}';
     if (key != _pagesKey) {
@@ -651,6 +697,8 @@ class NovelReaderScreenState extends State<NovelReaderScreen> {
       _pager = PageController(initialPage: _unitOf(page));
       _turner = PageTurner(_pager!)..onRelease = _onRelease;
     }
+    // 크기가 바뀌는 사이 들어온 넘김은 새 쪽 나눔이 자리 잡은 뒤 효과와 함께
+    if (_relayoutPending) _flushQueuedTurns();
     final effect = ns.pageEffect;
     // 펼침 + 책장 넘기기: 가운데 제본선을 축으로 한 장만 넘어가는 장면을 깔고,
     // PageView는 투명하게 두어 손가락 · 애니메이션 위치만 줘요.

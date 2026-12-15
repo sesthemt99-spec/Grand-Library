@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.13.2';
-const int appBuild = 28;
+const String appVersion = '1.14.0';
+const int appBuild = 29;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.14.0', '폴더블 · 대화면 책장 넘기기', [
+    '갤럭시 Z 폴드처럼 거의 정사각형인 큰 화면은 세워 들어도 2단 펼침, 세로 접힘선 · 힌지를 비켜 가운데 여백',
+    '접기 · 펼치기 · 회전 직후 넘겨도 책장 넘기기 효과가 빠지지 않아요 (다시 나눈 뒤 이어서 넘김)',
+    '만화 2쪽 보기에서도 책장 넘기기가 제본선을 축으로 한 장씩 (오→왼 만화 포함)',
+  ]),
   PatchNote('1.13.2', '사이트별 광고 차단 · 우회 시트 아래쪽 잘림 해결', [
     '저장 · 규칙 지우기 버튼 줄을 아래에 고정하고 내비게이션 바 · 제스처 영역 위로 여백',
     '키보드가 떠도 버튼이 키보드 위에, 내용이 길면 스크롤 · 태블릿에서는 내용만큼 넉넉히',

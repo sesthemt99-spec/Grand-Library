@@ -91,7 +91,9 @@ void main() {
               of: notes, matching: find.textContaining('v$appVersion')),
           findsOneWidget);
       expect(
-          find.descendant(of: notes, matching: find.textContaining('v1.12.1')),
+          find.descendant(
+              of: notes,
+              matching: find.textContaining('v${patchNotes[1].version}')),
           findsOneWidget);
     });
 
