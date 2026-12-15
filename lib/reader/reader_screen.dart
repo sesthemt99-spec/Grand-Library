@@ -8,7 +8,9 @@ import '../assist/assist_overlay.dart';
 import '../assist/display_filter.dart';
 import '../novel/book_spread.dart';
 import 'local_book.dart';
+import '../novel/novel_settings.dart' show verticalHingeWidth;
 import 'page_turn.dart';
+import 'screen_profile.dart';
 import 'reader_settings.dart';
 import 'spread.dart';
 import 'tap_zones.dart';
@@ -647,8 +649,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
             appBar: _ui ? _appBar() : null,
             body: LayoutBuilder(builder: (_, c) {
               _viewport = c.biggest;
+              // 폴더블: 지금 화면(전면 · 펼친)의 보기 설정을 써요 (접고 펴면 바로 바뀜)
+              final features = MediaQuery.displayFeaturesOf(context);
+              ScreenProfiles.instance
+                  .observe(MediaQuery.sizeOf(context), features);
               _applySpread(useSpread(s.spreadMode,
-                  width: c.maxWidth, height: c.maxHeight));
+                  width: c.maxWidth,
+                  height: c.maxHeight,
+                  verticalHinge: verticalHingeWidth(
+                          features, MediaQuery.sizeOf(context)) !=
+                      null));
               Widget content = _paged ? _pagedView(c) : _verticalView(c);
               // 화면 반전 · 대비 (그림에만 적용, 메뉴는 그대로)
               if (!isIdentityFilter(invert: s.invert, contrast: s.contrast)) {

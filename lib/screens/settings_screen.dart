@@ -13,6 +13,7 @@ import '../novel/novel_reader_screen.dart';
 import '../novel/novel_settings.dart';
 import '../reader/library_store.dart';
 import '../reader/page_turn.dart';
+import '../reader/screen_profile.dart';
 
 import '../reader/reader_settings.dart';
 import '../reader/spread.dart';
@@ -76,12 +77,76 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _query.addListener(() => setState(() {}));
+    ScreenProfiles.instance.addListener(_onProfiles);
   }
 
   @override
   void dispose() {
+    ScreenProfiles.instance.removeListener(_onProfiles);
     _query.dispose();
     super.dispose();
+  }
+
+  void _onProfiles() {
+    if (mounted) setState(() {});
+  }
+
+  /// 폴더블 화면별 설정에서 지금 고쳐 볼 화면 (null = 지금 기기 화면)
+  ScreenProfile? _editProfile;
+
+  /// 폴더블 화면별 보기 설정: 켜기/끄기 + 어느 화면 값을 고칠지
+  Widget _profileBar(BuildContext context) {
+    final sp = ScreenProfiles.instance;
+    final here = profileForSize(MediaQuery.sizeOf(context));
+    return Column(
+      key: const Key('settings-screen-profiles'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          key: const Key('settings-per-screen'),
+          secondary: const Icon(Icons.devices_fold),
+          title: const Text('폴더블 화면별 보기 설정'),
+          subtitle: Text(sp.perScreen
+              ? '전면 화면(접힘)과 펼친 화면(대화면)이 넘김 방식 · 1장/2장(2단 펼침) · '
+                  '2쪽 보기 · 넘김 효과를 따로 써요. 접고 펴면 그 화면 설정으로 바로 바뀌어요'
+                  '${sp.foldable && !sp.manual ? ' (폴더블로 자동 인식)' : ''}'
+              : '모든 화면이 같은 보기 설정을 써요. 폴더블을 접고 펴면 자동으로 켜져요'),
+          value: sp.perScreen,
+          onChanged: (v) => setState(() => sp.setPerScreen(v)),
+        ),
+        if (sp.perScreen)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SegmentedButton<ScreenProfile>(
+                  key: const Key('settings-edit-profile'),
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final p in ScreenProfile.values)
+                      ButtonSegment(
+                        value: p,
+                        icon: Icon(p == ScreenProfile.compact
+                            ? Icons.smartphone
+                            : Icons.tablet_mac),
+                        label: Text(p.label),
+                      ),
+                  ],
+                  selected: {sp.active},
+                  onSelectionChanged: (v) =>
+                      setState(() => _editProfile = v.first),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '지금 기기 화면: ${here.label} · 아래 보기 값은 고른 화면에만 저장돼요',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
   }
 
   bool get _allOpen => _open.length == _ids.length;
@@ -97,6 +162,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final s = ReaderSettings.instance;
+    // 폴더블: 지금 화면을 알리고, 다른 화면 값을 고치는 중이면 그 화면으로
+    final sp = ScreenProfiles.instance;
+    sp.observe(
+        MediaQuery.sizeOf(context), MediaQuery.displayFeaturesOf(context));
+    if (sp.perScreen && _editProfile != null) sp.active = _editProfile!;
     return Scaffold(
       appBar: AppBar(
         title: const Text('설정'),
@@ -195,6 +265,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             '2쪽 ${s.spreadMode.label} · ${s.pageEffect.label}'
             '${s.invert ? ' · 반전' : ''}',
         [
+          _Entry(
+              '폴더블 화면별 보기 설정 전면 화면 접힘 펼친 화면 대화면 폴드 1장씩', _profileBar(context)),
           _Entry(
             '앱 테마 라이트 다크 시스템',
             ListTile(
@@ -432,8 +504,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         '${n.fontSize.round()}pt · 줄 간격 ${n.lineHeight.toStringAsFixed(1)} · '
             '${n.theme.label} · ${n.flow.label} · ${n.pagesPerTurn}장씩 · '
             '${n.pageEffect.label}${n.rtl ? ' · 오→왼' : ''}',
-        const [
+        [
           _Entry(
+              '폴더블 화면별 보기 설정 전면 화면 접힘 펼친 화면 대화면 폴드 1장씩', _profileBar(context)),
+          const _Entry(
             '소설 글자 크기 줄 간격 좌우 여백 위아래 상하 여백 문단 간격 화면 높이 자동 맞춤 잘림 방지 '
             '배경 테마 기본 미색 세피아 다크 '
             '넘김 방식 세로 스크롤 좌우 페이지 한 번에 넘기기 1장 2장 2장씩 가로 2단 펼침 스프레드 '

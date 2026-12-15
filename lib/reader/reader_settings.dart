@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'page_turn.dart';
+import 'screen_profile.dart';
 import 'spread.dart';
 import 'tap_zones.dart';
 
@@ -41,7 +42,9 @@ enum ReadDirection { ltr, rtl }
 /// 읽기 보조 기능 설정 (모든 화면이 공유).
 /// 기존 AppStore와 저장 키가 겹치지 않도록 'reader.' 접두사를 씁니다.
 class ReaderSettings extends ChangeNotifier {
-  ReaderSettings._();
+  ReaderSettings._() {
+    ScreenProfiles.instance.addSeeder(_seedProfiles);
+  }
   static final ReaderSettings instance = ReaderSettings._();
 
   late SharedPreferences _p;
@@ -72,9 +75,42 @@ class ReaderSettings extends ChangeNotifier {
   bool wheelTurnsPages = true; // 페이지 모드에서 마우스 휠로 넘기기
 
   // ----- 가로 2쪽 보기 -----
-  SpreadMode spreadMode = SpreadMode.landscape;
+  // 폴더블 화면별로 따로 쓰는 값 (전면 화면 · 펼친 화면)
+  final _spread = Profiled<SpreadMode>(
+      'reader.spreadMode', SpreadMode.landscape,
+      encode: (v) => v.name,
+      decode: (s) => SpreadMode.values.where((e) => e.name == s).firstOrNull);
+  final _effect = Profiled<PageTurnEffect>(
+      'reader.pageEffect', PageTurnEffect.slide,
+      encode: (v) => v.name,
+      decode: (s) => PageTurnEffect.parse(s, fallback: PageTurnEffect.slide));
+  SpreadMode get spreadMode => _spread.value;
+  set spreadMode(SpreadMode v) => _spread.value = v;
   bool coverAlone = true; // 표지(첫 쪽)는 혼자
-  PageTurnEffect pageEffect = PageTurnEffect.slide; // 페이지 모드 · 2쪽 보기 넘김 효과
+  /// 페이지 모드 · 2쪽 보기 넘김 효과
+  PageTurnEffect get pageEffect => _effect.value;
+  set pageEffect(PageTurnEffect v) => _effect.value = v;
+
+  ({SpreadMode spread, PageTurnEffect effect}) valuesFor(ScreenProfile p) =>
+      (spread: _spread.valueFor(p), effect: _effect.valueFor(p));
+
+  /// 폴더블로 처음 알아챘을 때: 전면은 한 쪽씩(2쪽 보기 끔), 펼친 화면은 2쪽 보기
+  /// (꺼져 있었으면 가로 · 넓은 화면일 때) + 접힘선을 실제로 봤으면 책장 넘기기
+  void _seedProfiles({required bool fold}) {
+    _spread.seed(ScreenProfile.compact, SpreadMode.off);
+    _effect.seed(ScreenProfile.compact, _effect.base);
+    _spread.seed(ScreenProfile.large,
+        _spread.base == SpreadMode.off ? SpreadMode.landscape : _spread.base);
+    _effect.seed(
+        ScreenProfile.large, fold ? PageTurnEffect.flip : _effect.base);
+    final p = _prefs;
+    if (p != null) {
+      _spread.savePer(p);
+      _effect.savePer(p);
+    }
+  }
+
+  SharedPreferences? _prefs;
   double autoScrollSpeed = 60; // px/초 (웹 뷰어 · 세로 모드)
 
   // ----- 자동 넘기기 (이미지 뷰어) -----
@@ -91,7 +127,9 @@ class ReaderSettings extends ChangeNotifier {
   bool get appLockEnabled => _pinHash != null;
 
   Future<void> load() async {
+    await ScreenProfiles.instance.load();
     _p = await SharedPreferences.getInstance();
+    _prefs = _p;
     mode = ReadMode.values[_p.getInt('reader.mode') ?? 0];
     direction = ReadDirection.values[_p.getInt('reader.direction') ?? 0];
     tapZones = _p.getBool('reader.tapZones') ?? true;
@@ -107,10 +145,12 @@ class ReaderSettings extends ChangeNotifier {
     swapZonesForRtl = _p.getBool('reader.swapZonesForRtl') ?? true;
     webTapZones = _p.getBool('reader.webTapZones') ?? false;
     wheelTurnsPages = _p.getBool('reader.wheelTurnsPages') ?? true;
-    spreadMode = SpreadMode.values[(_p.getInt('reader.spreadMode') ?? 1)
+    _spread.base = SpreadMode.values[(_p.getInt('reader.spreadMode') ?? 1)
         .clamp(0, SpreadMode.values.length - 1)];
+    _spread.loadPer(_p);
     coverAlone = _p.getBool('reader.coverAlone') ?? true;
-    pageEffect = PageTurnEffect.parse(_p.getString('reader.pageEffect'));
+    _effect.base = PageTurnEffect.parse(_p.getString('reader.pageEffect'));
+    _effect.loadPer(_p);
     autoScrollSpeed = _p.getDouble('reader.autoScrollSpeed') ?? 60;
     autoTurnDirection = AutoTurnDirection.values[
         (_p.getInt('reader.autoTurnDirection') ?? 0)
@@ -137,9 +177,11 @@ class ReaderSettings extends ChangeNotifier {
     _p.setBool('reader.swapZonesForRtl', swapZonesForRtl);
     _p.setBool('reader.webTapZones', webTapZones);
     _p.setBool('reader.wheelTurnsPages', wheelTurnsPages);
-    _p.setInt('reader.spreadMode', spreadMode.index);
+    _p.setInt('reader.spreadMode', _spread.base.index);
+    _spread.savePer(_p);
     _p.setBool('reader.coverAlone', coverAlone);
-    _p.setString('reader.pageEffect', pageEffect.name);
+    _p.setString('reader.pageEffect', _effect.base.name);
+    _effect.savePer(_p);
     _p.setDouble('reader.autoScrollSpeed', autoScrollSpeed);
     _p.setInt('reader.autoTurnDirection', autoTurnDirection.index);
     _p.setInt('reader.autoTurnSeconds', autoTurnSeconds);

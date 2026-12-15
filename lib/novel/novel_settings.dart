@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../reader/page_turn.dart';
+import '../reader/screen_profile.dart';
 
 /// 소설 배경 테마
 enum NovelTheme {
@@ -47,7 +48,9 @@ class NovelPosition {
 
 /// 소설 리더 설정 (모든 소설 공통) + 책별 읽던 곳
 class NovelSettings extends ChangeNotifier {
-  NovelSettings._();
+  NovelSettings._() {
+    ScreenProfiles.instance.addSeeder(_seedProfiles);
+  }
   static final NovelSettings instance = NovelSettings._();
 
   late SharedPreferences _p;
@@ -62,18 +65,73 @@ class NovelSettings extends ChangeNotifier {
   /// 빼고 남은 높이에 맞춰 쪽을 나누고, 줄 높이의 반올림 오차만큼 여유를 둬요. 기본 켬.
   bool fitToScreen = true;
   NovelTheme theme = NovelTheme.light;
-  NovelFlow flow = NovelFlow.scroll;
-  PageTurnEffect pageEffect = PageTurnEffect.slide; // 좌우 페이지 모드 넘김 효과
+  // ---- 폴더블 화면별로 따로 쓰는 값 (전면 화면 · 펼친 화면, screen_profile.dart) ----
+  final _flow = Profiled<NovelFlow>('novel.flow', NovelFlow.scroll,
+      encode: (v) => v.name,
+      decode: (s) => NovelFlow.values.where((e) => e.name == s).firstOrNull);
+  final _effect = Profiled<PageTurnEffect>(
+      'novel.pageEffect', PageTurnEffect.slide,
+      encode: (v) => v.name,
+      decode: (s) => PageTurnEffect.parse(s, fallback: PageTurnEffect.slide));
+  final _pages = Profiled<int>('novel.pagesPerTurn', 1,
+      encode: (v) => '$v', decode: (s) => s == '2' ? 2 : (s == '1' ? 1 : null));
+
+  NovelFlow get flow => _flow.value;
+  set flow(NovelFlow v) => _flow.value = v;
+
+  /// 좌우 페이지 모드 넘김 효과
+  PageTurnEffect get pageEffect => _effect.value;
+  set pageEffect(PageTurnEffect v) => _effect.value = v;
 
   /// 좌우 페이지 모드에서 한 번에 넘기는 쪽 수 (1 또는 2)
-  int pagesPerTurn = 1;
+  int get pagesPerTurn => _pages.value;
+  set pagesPerTurn(int v) => _pages.value = v == 2 ? 2 : 1;
   bool get twoPageTurn => pagesPerTurn == 2;
+
+  /// 특정 화면의 값 (설정 화면 · 테스트용)
+  ({NovelFlow flow, int pages, PageTurnEffect effect}) valuesFor(
+          ScreenProfile p) =>
+      (
+        flow: _flow.valueFor(p),
+        pages: _pages.valueFor(p),
+        effect: _effect.valueFor(p)
+      );
+
+  /// 폴더블로 처음 알아챘을 때 화면별 처음 값: 전면은 1장씩(나머지는 지금 값),
+  /// 펼친 화면은 접힘선을 실제로 봤으면 좌우 페이지 + 2단 펼침 + 책장 넘기기.
+  void _seedProfiles({required bool fold}) {
+    _flow.seed(ScreenProfile.compact, _flow.base);
+    _pages.seed(ScreenProfile.compact, 1);
+    _effect.seed(ScreenProfile.compact, _effect.base);
+    if (fold) {
+      _flow.seed(ScreenProfile.large, NovelFlow.paged);
+      _pages.seed(ScreenProfile.large, 2);
+      _effect.seed(ScreenProfile.large, PageTurnEffect.flip);
+    } else {
+      _flow.seed(ScreenProfile.large, _flow.base);
+      _pages.seed(ScreenProfile.large, _pages.base);
+      _effect.seed(ScreenProfile.large, _effect.base);
+    }
+    _savePer();
+  }
+
+  void _savePer() {
+    final p = _prefs;
+    if (p == null) return;
+    for (final v in [_flow, _effect, _pages]) {
+      v.savePer(p);
+    }
+  }
+
+  SharedPreferences? _prefs;
 
   /// 오른쪽 → 왼쪽으로 넘기는 책 (세로쓰기 · 일본 소설처럼). 펼침에선 오른쪽 면이 먼저.
   bool rtl = false;
 
   Future<void> load() async {
+    await ScreenProfiles.instance.load();
     _p = await SharedPreferences.getInstance();
+    _prefs = _p;
     fontSize = (_p.getDouble('novel.fontSize') ?? 18).clamp(14, 32);
     lineHeight = (_p.getDouble('novel.lineHeight') ?? 1.7).clamp(1.2, 2.4);
     sidePadding = (_p.getDouble('novel.sidePadding') ?? 20).clamp(8, 64);
@@ -83,10 +141,14 @@ class NovelSettings extends ChangeNotifier {
     fitToScreen = _p.getBool('novel.fitToScreen') ?? true;
     theme = NovelTheme.values[
         (_p.getInt('novel.theme') ?? 0).clamp(0, NovelTheme.values.length - 1)];
-    flow = NovelFlow.values[
+    // 예전 키 = 하나로 쓰는 값(base), 화면별 값은 따로
+    _flow.base = NovelFlow.values[
         (_p.getInt('novel.flow') ?? 0).clamp(0, NovelFlow.values.length - 1)];
-    pageEffect = PageTurnEffect.parse(_p.getString('novel.pageEffect'));
-    pagesPerTurn = (_p.getInt('novel.pagesPerTurn') ?? 1) == 2 ? 2 : 1;
+    _effect.base = PageTurnEffect.parse(_p.getString('novel.pageEffect'));
+    _pages.base = (_p.getInt('novel.pagesPerTurn') ?? 1) == 2 ? 2 : 1;
+    for (final v in [_flow, _effect, _pages]) {
+      v.loadPer(_p);
+    }
     rtl = _p.getBool('novel.rtl') ?? false;
   }
 
@@ -104,10 +166,11 @@ class NovelSettings extends ChangeNotifier {
     _p.setDouble('novel.verticalPadding', verticalPadding);
     _p.setBool('novel.fitToScreen', fitToScreen);
     _p.setInt('novel.theme', theme.index);
-    _p.setInt('novel.flow', flow.index);
-    pagesPerTurn = pagesPerTurn == 2 ? 2 : 1;
-    _p.setString('novel.pageEffect', pageEffect.name);
-    _p.setInt('novel.pagesPerTurn', pagesPerTurn);
+    // 예전 키에는 하나로 쓰는 값을 그대로 (화면별 값은 따로 저장 → 서로 덮어쓰지 않아요)
+    _p.setInt('novel.flow', _flow.base.index);
+    _p.setString('novel.pageEffect', _effect.base.name);
+    _p.setInt('novel.pagesPerTurn', _pages.base);
+    _savePer();
     _p.setBool('novel.rtl', rtl);
     notifyListeners();
   }
