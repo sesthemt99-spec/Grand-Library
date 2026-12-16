@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.16.1';
-const int appBuild = 33;
+const String appVersion = '1.17.0';
+const int appBuild = 34;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.17.0', '웹 뷰어 하단 바 자동 숨김', [
+    '아래로 스크롤하면 하단 바가 스르륵 숨어 세로 화면을 넓게 · 위로 스크롤하거나 화면을 탭하면 다시 나타나요 (설정 없이 기본)',
+    '숨을 땐 웹뷰를 먼저 넓히고, 나타날 땐 바가 올라온 뒤 줄여서 빈 틈이나 내용 튐이 없어요 · 안쪽 스크롤 상자를 쓰는 웹툰 사이트 · PC판 페이지도 같은 거리로',
+    '오른쪽 아래 ^/v 고정 버튼은 바가 숨으면 내비게이션 바 바로 위로, 보이면 바 위로 · 폴드 전면/펼침 · 폰 · 태블릿 확인',
+  ]),
   PatchNote('1.16.1', '웹 페이지 오른쪽 아래 ^/v 버튼 가림 해결', [
     '웹뷰가 하단 바 · 기기 내비게이션/제스처 영역 뒤로 들어가지 않고 하단 바 바로 위에서 끝나요',
     'PC판 페이지의 오른쪽 아래 위/아래 이동 화살표(고정 버튼)가 화면 밖으로 밀려나면 보이는 곳으로 올려 온전히 보이고 눌려요',

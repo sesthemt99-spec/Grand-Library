@@ -331,12 +331,19 @@ class ViewerBottomBar extends StatelessWidget {
 /// 웹 뷰어 본문 + 하단 바 배치.
 /// - 웹뷰 영역은 하단 바 '바로 위'에서 끝나요 (바 · 기기 내비게이션 바 뒤로 겹쳐 들어가지 않음).
 ///   그래서 페이지의 오른쪽 아래 고정 버튼(^/v 화살표 등)이 바에 가리지 않아요.
-/// - 하단 바를 숨기면(전체화면): 기기 내비게이션/제스처 영역(viewPadding.bottom)이 있으면
-///   그만큼만 비우고, 없으면 화면 끝까지 — 남는 빈 여백 없이.
+/// - [barVisible]이 false면(아래로 스크롤) 바가 아래로 미끄러져 숨고, 웹뷰는 내비게이션/제스처
+///   영역 바로 위까지 넓어져요. 숨길 땐 웹뷰를 먼저 넓히고 바가 그 위를 덮으며 내려가고,
+///   보일 땐 바가 올라온 뒤에 웹뷰를 줄여서 — 페이지 내용이 튀거나 빈 틈이 생기지 않아요.
+///   (웹뷰 위쪽 끝은 그대로라 보던 내용이 움직이지 않아요)
+/// - 하단 바가 없으면(전체화면): 기기 내비게이션/제스처 영역(viewPadding.bottom)만 비우고,
+///   없으면 화면 끝까지.
 /// - 키보드가 뜨면 바를 숨기고 웹뷰가 키보드 바로 위에서 끝나요.
-class ViewerBodyLayout extends StatelessWidget {
+class ViewerBodyLayout extends StatefulWidget {
   final Widget body;
   final Widget? bottomBar;
+
+  /// 하단 바를 보일지 (자동 숨김). [bottomBar]가 있을 때만 의미가 있어요.
+  final bool barVisible;
 
   /// 웹뷰 영역 크기가 바뀔 때 (페이지에 보이는 크기를 알려 줄 때 사용)
   final ValueChanged<Size>? onBodySize;
@@ -345,50 +352,116 @@ class ViewerBodyLayout extends StatelessWidget {
   /// Scaffold 바깥(화면 전체)의 MediaQuery로 판단해 넘겨줘요.
   final bool keyboardOpen;
 
+  static const Duration slide = Duration(milliseconds: 200);
+
   const ViewerBodyLayout({
     super.key,
     required this.body,
     this.bottomBar,
+    this.barVisible = true,
     this.onBodySize,
     this.keyboardOpen = false,
   });
 
   @override
+  State<ViewerBodyLayout> createState() => _ViewerBodyLayoutState();
+}
+
+class _ViewerBodyLayoutState extends State<ViewerBodyLayout>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _a = AnimationController(
+    vsync: this,
+    duration: ViewerBodyLayout.slide,
+    value: widget.barVisible ? 1 : 0,
+  );
+
+  /// 웹뷰가 바 위에서 끝나는지 (바가 다 올라온 뒤에만 true)
+  late bool _webAboveBar = widget.barVisible;
+
+  @override
+  void didUpdateWidget(ViewerBodyLayout old) {
+    super.didUpdateWidget(old);
+    if (old.barVisible == widget.barVisible) return;
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (!widget.barVisible) {
+      // 숨김: 웹뷰를 먼저 넓히고(바가 덮고 있음) 바가 내려가요
+      _webAboveBar = false;
+      reduce ? _a.value = 0 : _a.reverse();
+    } else {
+      // 보임: 바가 올라온 뒤 웹뷰를 줄여요
+      if (reduce) {
+        _a.value = 1;
+        _webAboveBar = true;
+      } else {
+        _a.forward().whenCompleteOrCancel(() {
+          if (mounted && widget.barVisible && !_webAboveBar) {
+            setState(() => _webAboveBar = true);
+          }
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _a.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final keyboard =
-        keyboardOpen || MediaQuery.viewInsetsOf(context).bottom > 0;
-    final bar = keyboard ? null : bottomBar;
-    // 바가 없을 때만 직접 비움 (바는 스스로 인셋 위로 올라가요). 키보드가 떠 있으면
-    // 내비게이션 바는 키보드 밑이라 비울 필요 없음.
-    final gap =
-        bar != null || keyboard ? 0.0 : ViewerBottomBar.bottomInset(context);
-    return Column(children: [
-      Expanded(
-        child: LayoutBuilder(builder: (context, c) {
-          final size = c.biggest;
-          if (onBodySize != null) {
-            WidgetsBinding.instance
-                .addPostFrameCallback((_) => onBodySize!(size));
-          }
-          // 웹뷰 영역 안쪽 위젯(떠 있는 버튼 등)은 아래 인셋을 다시 비우지 않게
-          return MediaQuery.removePadding(
-            context: context,
-            removeBottom: true,
-            child: MediaQuery.removeViewInsets(
-              context: context,
-              removeBottom: true,
-              child: KeyedSubtree(
-                  key: const ValueKey('viewer-web-area'), child: body),
-            ),
-          );
-        }),
-      ),
-      if (bar != null) bar,
-      if (gap > 0)
-        ColoredBox(
-          key: const ValueKey('viewer-bottom-gap'),
-          color: Theme.of(context).colorScheme.surface,
-          child: SizedBox(height: gap, width: double.infinity),
+        widget.keyboardOpen || MediaQuery.viewInsetsOf(context).bottom > 0;
+    final bar = keyboard ? null : widget.bottomBar;
+    // 내비게이션/제스처 영역 (키보드가 떠 있으면 그 밑이라 비울 필요 없음)
+    final inset = keyboard ? 0.0 : ViewerBottomBar.bottomInset(context);
+    final barH = ViewerBottomBar.height + inset;
+    final webBottom = bar != null && _webAboveBar ? barH : inset;
+    final web = LayoutBuilder(builder: (context, c) {
+      final size = c.biggest;
+      final cb = widget.onBodySize;
+      if (cb != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => cb(size));
+      }
+      // 웹뷰 영역 안쪽 위젯(떠 있는 버튼 등)은 아래 인셋을 다시 비우지 않게
+      return MediaQuery.removePadding(
+        context: context,
+        removeBottom: true,
+        child: MediaQuery.removeViewInsets(
+          context: context,
+          removeBottom: true,
+          child: KeyedSubtree(
+              key: const ValueKey('viewer-web-area'), child: widget.body),
+        ),
+      );
+    });
+    return Stack(children: [
+      Positioned(left: 0, right: 0, top: 0, bottom: webBottom, child: web),
+      if (inset > 0)
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: inset,
+          child: ColoredBox(
+            key: const ValueKey('viewer-bottom-gap'),
+            color: Theme.of(context).colorScheme.surface,
+          ),
+        ),
+      if (bar != null)
+        AnimatedBuilder(
+          animation: _a,
+          builder: (context, child) => Positioned(
+            left: 0,
+            right: 0,
+            bottom: -(1 - Curves.easeOutCubic.transform(_a.value)) * barH,
+            height: barH,
+            // 다 숨으면 누름 · 읽어 주기에서 빠져요
+            child: _a.value == 0
+                ? ExcludeSemantics(child: IgnorePointer(child: child))
+                : child!,
+          ),
+          child: bar,
         ),
     ]);
   }

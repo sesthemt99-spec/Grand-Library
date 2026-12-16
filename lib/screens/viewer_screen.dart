@@ -20,6 +20,7 @@ import 'adblock_rules_sheet.dart';
 import 'viewer_bar_widgets.dart';
 import '../web/adblock.dart';
 import '../web/adblock_store.dart';
+import '../web/bar_auto_hide.dart';
 import '../web/fixed_bottom.dart';
 import '../web/history_nav.dart';
 import '../web/novel_extract.dart';
@@ -246,8 +247,44 @@ class _ViewerScreenState extends State<ViewerScreen> {
               '? window.innerHeight : el.clientHeight), behavior: "smooth"});})()')
       .catchError((_) => null);
 
+  // ---------- 하단 바 자동 숨김 ----------
+  final _autoHide = BarAutoHide();
+  bool get _barVisible => _autoHide.visible;
+
+  void _showBar() {
+    if (_autoHide.show() && mounted) setState(() {});
+  }
+
+  /// 페이지 스크롤 보고 (glScroll): [CSS px 거리, 맨 위, 페이지 폭, 확대 배율]
+  void _onPageScroll(List<dynamic> args) {
+    if (args.length < 4 || _immersive) return;
+    final dy = cssToDp((args[0] as num).toDouble(),
+        pageWidth: (args[2] as num).toDouble(),
+        scale: (args[3] as num).toDouble(),
+        viewWidth: _webArea.width);
+    if (_autoHide.onScroll(dy, atTop: args[1] == true) && mounted) {
+      setState(() {});
+    }
+  }
+
+  /// 탭(누르고 거의 안 움직이고 뗌) → 하단 바 다시 보이기
+  ({Offset at, DateTime t})? _tapDown;
+
+  void _onPointerUp(PointerUpEvent e) {
+    final d = _tapDown;
+    _tapDown = null;
+    if (d == null || _barVisible) return;
+    if ((e.position - d.at).distance < 18 &&
+        DateTime.now().difference(d.t) < const Duration(milliseconds: 400)) {
+      _showBar();
+    }
+  }
+
   void _onPointerDown(PointerDownEvent e) {
-    if (e.kind != PointerDeviceKind.mouse) return;
+    if (e.kind != PointerDeviceKind.mouse) {
+      _tapDown = (at: e.position, t: DateTime.now());
+      return;
+    }
     if (e.buttons & kBackMouseButton != 0) _webBack();
     if (e.buttons & kForwardMouseButton != 0) _webForward();
   }
@@ -892,6 +929,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   /// 멈추고 직전 정상 페이지로 바로 돌아가요. 짧은 시간에 반복되면 그만둬요.
   Future<void> _onLoadStart(InAppWebViewController c, WebUri? url) async {
     if (url == null) return;
+    _showBar(); // 새 페이지는 바를 보이며 시작
     final s = url.toString();
     // 다른 페이지로 가면 '일시 우회' · 대화상자 '이 페이지 허용'은 끝
     if (_bypassKey != null && historyKey(s) != _bypassKey) _bypassKey = null;
@@ -963,7 +1001,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   void _setImmersive(bool v) {
-    setState(() => _immersive = v);
+    setState(() {
+      _immersive = v;
+      if (!v) _autoHide.show(); // 전체화면을 끄면 하단 바는 보이는 상태로
+    });
     if (_isMobile) {
       SystemChrome.setEnabledSystemUIMode(
           v ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
@@ -1769,6 +1810,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
               right: false,
               child: ViewerBodyLayout(
                 bottomBar: _immersive ? null : _bottomBar(),
+                // 아래로 스크롤하면 숨고, 위로 스크롤 · 탭하면 다시 (설정 없이 기본)
+                barVisible: _barVisible,
                 onBodySize: _onWebAreaSize,
                 keyboardOpen: MediaQuery.viewInsetsOf(context).bottom > 0,
                 body: Stack(children: [
@@ -1780,6 +1823,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     Listener(
                       // 마우스 뒤로/앞으로 버튼 = 사이트 안 이전/다음 페이지
                       onPointerDown: _onPointerDown,
+                      onPointerUp: _onPointerUp,
+                      onPointerCancel: (_) => _tapDown = null,
                       child: InAppWebView(
                         key: ValueKey(_desktop),
                         initialUrlRequest: URLRequest(url: WebUri(_startUrl)),
@@ -1824,6 +1869,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
                           ),
                           // 첫 페이지부터 광고 차단 · 알림창 막기 (설정은 뒤에서 바뀌면 다시 적용)
                           ..._adblockScripts(_startUrl),
+                          // 스크롤 방향 알려 주기 (하단 바 자동 숨김)
+                          UserScript(
+                            source: scrollReportJs(),
+                            injectionTime:
+                                UserScriptInjectionTime.AT_DOCUMENT_START,
+                          ),
                           // 아래쪽 고정 버튼(^/v 화살표 등)이 보이는 영역 밖으로 밀려나지 않게
                           UserScript(
                             source: fixedBottomGuardJs(),
@@ -1838,6 +1889,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
                           c.addJavaScriptHandler(
                             handlerName: 'toonhubTap',
                             callback: (args) => _onPageTap(args),
+                          );
+                          c.addJavaScriptHandler(
+                            handlerName: 'glScroll',
+                            callback: (args) => _onPageScroll(args),
                           );
                         },
                         shouldOverrideUrlLoading: _onNavigate,
