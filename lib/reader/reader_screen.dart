@@ -12,8 +12,13 @@ import '../novel/novel_settings.dart' show verticalHingeWidth;
 import 'page_turn.dart';
 import 'screen_profile.dart';
 import 'reader_settings.dart';
+import 'gap_compress.dart';
+import 'library_screen.dart';
+import 'library_store.dart';
+import 'series.dart';
 import 'spread.dart';
 import 'tap_zones.dart';
+import 'volume_keys.dart';
 
 /// 내 파일(폴더/ZIP/CBZ)을 보는 이미지 뷰어.
 /// - 페이지 모드(좌→우 / 우→좌) · 세로 스크롤(웹툰) 모드
@@ -66,10 +71,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
   List<List<int>>? _spreadsCache;
   bool? _spreadsCover;
   List<List<int>> get _spreads {
-    if (_spreadsCache == null || _spreadsCover != s.coverAlone) {
+    // 표지 혼자 = 공통 설정 ⊕ 이 작품의 '한 쪽 밀기'
+    final cover = s.coverAloneFor(widget.book.path);
+    if (_spreadsCache == null || _spreadsCover != cover) {
       final changed = _spreadsCache != null;
-      _spreadsCover = s.coverAlone;
-      _spreadsCache = buildSpreads(_count, coverAlone: s.coverAlone);
+      _spreadsCover = cover;
+      _spreadsCache = buildSpreads(_count, coverAlone: cover);
       // 묶음이 바뀌면(표지 혼자 켜고 끄기) 보던 쪽이 든 펼침으로 다시 맞춤
       if (changed) _resyncPager();
     }
@@ -116,6 +123,33 @@ class _ReaderScreenState extends State<ReaderScreen> {
       ..showSnackBar(SnackBar(
           content: Text('넘김 효과: ${next.label}'),
           duration: const Duration(seconds: 1)));
+  }
+
+  /// 2쪽 보기 짝 맞추기: 한 쪽 밀기 (이 작품에 저장 · 보던 쪽은 그대로)
+  void _shiftSpread() {
+    s.toggleSpreadShift(widget.book.path);
+    setState(() {});
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: Text(s.spreadShift(widget.book.path)
+              ? '짝을 한 쪽 밀었어요 (이 작품에 저장)'
+              : '짝을 원래대로 돌렸어요'),
+          duration: const Duration(seconds: 1)));
+  }
+
+  /// 같은 시리즈의 앞/뒤 권 열기 (볼륨 키 '이전/다음 화 · 권')
+  Future<void> _openSibling(int dir) async {
+    final path = seriesNeighbor(LibraryStore.instance, widget.book.path, dir);
+    if (path == null) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            content: Text(dir > 0 ? '이 시리즈의 다음 권이 없어요' : '이 시리즈의 앞 권이 없어요'),
+            duration: const Duration(seconds: 1)));
+      return;
+    }
+    await LibraryPage.replacePath(context, path);
   }
 
   void _toggleBookDirection() {
@@ -597,8 +631,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
             controller: _scroll,
             itemCount: _count,
             scrollCacheExtent: const ScrollCacheExtent.viewport(3),
-            itemBuilder: (_, i) =>
-                _image(widget.book.pages[i], fit: BoxFit.fitWidth),
+            itemBuilder: (_, i) => s.gapCompress == GapCompress.off
+                ? _image(widget.book.pages[i], fit: BoxFit.fitWidth)
+                // 컷 사이 여백 압축 (분석 전엔 원본 그대로, 끝나면 줄이고 위치 보정)
+                : GapTrimmedPage(
+                    key: ValueKey('gap-$i'),
+                    page: widget.book.pages[i],
+                    mode: s.gapCompress,
+                    cacheKey: '${widget.book.path}#$i',
+                    fallback: (_) =>
+                        _image(widget.book.pages[i], fit: BoxFit.fitWidth),
+                  ),
           ),
         ),
       );
@@ -611,75 +654,92 @@ class _ReaderScreenState extends State<ReaderScreen> {
         body: const Center(child: Text('이미지가 없어요.')),
       );
     }
-    return KeepScreenOn(
-      child: CallbackShortcuts(
-        bindings: {
-          // ←/→: 화면에서 그쪽 방향 (오→왼 읽기면 ←가 다음)
-          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-              _rtl && _paged ? _prev() : _next(),
-          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-              _rtl && _paged ? _next() : _prev(),
-          const SingleActivator(LogicalKeyboardKey.arrowDown): () => _nudge(1),
-          const SingleActivator(LogicalKeyboardKey.arrowUp): () => _nudge(-1),
-          const SingleActivator(LogicalKeyboardKey.pageDown): () => _screen(1),
-          const SingleActivator(LogicalKeyboardKey.space): () => _screen(1),
-          const SingleActivator(LogicalKeyboardKey.pageUp): () => _screen(-1),
-          const SingleActivator(LogicalKeyboardKey.space, shift: true): () =>
-              _screen(-1),
-          const SingleActivator(LogicalKeyboardKey.keyM): _toggleMenu,
-          const SingleActivator(LogicalKeyboardKey.keyD): _toggleBookDirection,
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              Navigator.of(context).maybePop(),
-          const SingleActivator(LogicalKeyboardKey.home): () => _go(0),
-          const SingleActivator(LogicalKeyboardKey.end): () => _go(_count - 1),
-          const SingleActivator(LogicalKeyboardKey.equal): () => _zoomBy(1.25),
-          const SingleActivator(LogicalKeyboardKey.add): () => _zoomBy(1.25),
-          const SingleActivator(LogicalKeyboardKey.minus): () => _zoomBy(0.8),
-          const SingleActivator(LogicalKeyboardKey.digit0): _resetZoom,
-          const SingleActivator(LogicalKeyboardKey.keyA): _toggleAuto,
-          const SingleActivator(LogicalKeyboardKey.keyT): _toggleTurn,
-          const SingleActivator(LogicalKeyboardKey.keyR): _flipTurnDirection,
-          const SingleActivator(LogicalKeyboardKey.keyE): _cycleEffect,
-        },
-        child: Focus(
-          autofocus: true,
-          child: Scaffold(
-            backgroundColor: Colors.black,
-            extendBodyBehindAppBar: true,
-            appBar: _ui ? _appBar() : null,
-            body: LayoutBuilder(builder: (_, c) {
-              _viewport = c.biggest;
-              // 폴더블: 지금 화면(전면 · 펼친)의 보기 설정을 써요 (접고 펴면 바로 바뀜)
-              final features = MediaQuery.displayFeaturesOf(context);
-              ScreenProfiles.instance
-                  .observe(MediaQuery.sizeOf(context), features);
-              _applySpread(useSpread(s.spreadMode,
-                  width: c.maxWidth,
-                  height: c.maxHeight,
-                  verticalHinge: verticalHingeWidth(
-                          features, MediaQuery.sizeOf(context)) !=
-                      null));
-              Widget content = _paged ? _pagedView(c) : _verticalView(c);
-              // 화면 반전 · 대비 (그림에만 적용, 메뉴는 그대로)
-              if (!isIdentityFilter(invert: s.invert, contrast: s.contrast)) {
-                content = ColorFiltered(
-                  colorFilter: ColorFilter.matrix(displayColorMatrix(
-                      invert: s.invert, contrast: s.contrast)),
-                  child: content,
-                );
-              }
-              return Stack(children: [
-                Positioned.fill(
-                  child: Listener(
-                    onPointerSignal: _onPointerSignal,
-                    onPointerDown: _onPointerDown,
+    return VolumeKeyHandler(
+      // 볼륨 키 (설정 > 조작 · 입력). '기기 음량'이면 키를 그대로 넘겨 음량이 바뀌어요
+      actions: {
+        VolumeKeyAction.nextPage: () => _paged ? _next() : _screen(1),
+        VolumeKeyAction.prevPage: () => _paged ? _prev() : _screen(-1),
+        VolumeKeyAction.nextChapter: () => _openSibling(1),
+        VolumeKeyAction.prevChapter: () => _openSibling(-1),
+      },
+      child: KeepScreenOn(
+        child: CallbackShortcuts(
+          bindings: {
+            // ←/→: 화면에서 그쪽 방향 (오→왼 읽기면 ←가 다음)
+            const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                _rtl && _paged ? _prev() : _next(),
+            const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                _rtl && _paged ? _next() : _prev(),
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                _nudge(1),
+            const SingleActivator(LogicalKeyboardKey.arrowUp): () => _nudge(-1),
+            const SingleActivator(LogicalKeyboardKey.pageDown): () =>
+                _screen(1),
+            const SingleActivator(LogicalKeyboardKey.space): () => _screen(1),
+            const SingleActivator(LogicalKeyboardKey.pageUp): () => _screen(-1),
+            const SingleActivator(LogicalKeyboardKey.space, shift: true): () =>
+                _screen(-1),
+            const SingleActivator(LogicalKeyboardKey.keyM): _toggleMenu,
+            const SingleActivator(LogicalKeyboardKey.keyD):
+                _toggleBookDirection,
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                Navigator.of(context).maybePop(),
+            const SingleActivator(LogicalKeyboardKey.home): () => _go(0),
+            const SingleActivator(LogicalKeyboardKey.end): () =>
+                _go(_count - 1),
+            const SingleActivator(LogicalKeyboardKey.equal): () =>
+                _zoomBy(1.25),
+            const SingleActivator(LogicalKeyboardKey.add): () => _zoomBy(1.25),
+            const SingleActivator(LogicalKeyboardKey.minus): () => _zoomBy(0.8),
+            const SingleActivator(LogicalKeyboardKey.digit0): _resetZoom,
+            const SingleActivator(LogicalKeyboardKey.keyA): _toggleAuto,
+            const SingleActivator(LogicalKeyboardKey.keyT): _toggleTurn,
+            const SingleActivator(LogicalKeyboardKey.keyR): _flipTurnDirection,
+            const SingleActivator(LogicalKeyboardKey.keyE): _cycleEffect,
+            const SingleActivator(LogicalKeyboardKey.keyO): () {
+              if (_byUnit) _shiftSpread();
+            },
+          },
+          child: Focus(
+            autofocus: true,
+            child: Scaffold(
+              backgroundColor: Colors.black,
+              extendBodyBehindAppBar: true,
+              appBar: _ui ? _appBar() : null,
+              body: LayoutBuilder(builder: (_, c) {
+                _viewport = c.biggest;
+                // 폴더블: 지금 화면(전면 · 펼친)의 보기 설정을 써요 (접고 펴면 바로 바뀜)
+                final features = MediaQuery.displayFeaturesOf(context);
+                ScreenProfiles.instance
+                    .observe(MediaQuery.sizeOf(context), features);
+                _applySpread(useSpread(s.spreadMode,
+                    width: c.maxWidth,
+                    height: c.maxHeight,
+                    verticalHinge: verticalHingeWidth(
+                            features, MediaQuery.sizeOf(context)) !=
+                        null));
+                Widget content = _paged ? _pagedView(c) : _verticalView(c);
+                // 화면 반전 · 대비 (그림에만 적용, 메뉴는 그대로)
+                if (!isIdentityFilter(invert: s.invert, contrast: s.contrast)) {
+                  content = ColorFiltered(
+                    colorFilter: ColorFilter.matrix(displayColorMatrix(
+                        invert: s.invert, contrast: s.contrast)),
                     child: content,
+                  );
+                }
+                return Stack(children: [
+                  Positioned.fill(
+                    child: Listener(
+                      onPointerSignal: _onPointerSignal,
+                      onPointerDown: _onPointerDown,
+                      child: content,
+                    ),
                   ),
-                ),
-                const Positioned.fill(child: NightFilterOverlay()),
-                if (_ui) _bottomPanel() else _miniStatus(),
-              ]);
-            }),
+                  const Positioned.fill(child: NightFilterOverlay()),
+                  if (_ui) _bottomPanel() else _miniStatus(),
+                ]);
+              }),
+            ),
           ),
         ),
       ),
@@ -892,6 +952,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     ? '표지(첫 쪽) 혼자 보기 켜짐 (누르면 끔)'
                     : '표지도 2쪽으로 (누르면 표지 혼자)',
                 () => s.update((s) => s.coverAlone = !s.coverAlone)),
+          if (_spreadOn)
+            chip(
+              icon: Icons.swap_horiz,
+              label: s.spreadShift(widget.book.path) ? '짝 밀림' : '한 쪽 밀기',
+              active: s.spreadShift(widget.book.path),
+              tooltip: '2쪽 짝이 어긋나면 한 번 눌러 한 쪽 밀기 (O) · 이 작품에 저장',
+              onTap: _shiftSpread,
+            ),
         ],
         const SizedBox(width: 8),
         // 확대
@@ -969,6 +1037,34 @@ class _ReaderScreenState extends State<ReaderScreen> {
           active: s.keepScreenOn,
           tooltip: '누르면 바뀌어요',
           onTap: () => s.update((s) => s.keepScreenOn = !s.keepScreenOn),
+        ),
+        if (!_paged) ...[
+          const SizedBox(width: 8),
+          // 웹툰 컷 사이 여백 압축: 끔 → 약하게 → 강하게
+          chip(
+            icon: Icons.compress,
+            label: '여백 압축 ${s.gapCompress.label}',
+            active: s.gapCompress != GapCompress.off,
+            tooltip: '컷 사이 긴 빈 여백 줄이기 (누를 때마다 끔 → 약하게 → 강하게)',
+            onTap: () => s.update((s) => s.gapCompress = GapCompress
+                .values[(s.gapCompress.index + 1) % GapCompress.values.length]),
+          ),
+        ],
+        const SizedBox(width: 8),
+        // 볼륨 키로 넘기기 (자세한 매핑은 설정 > 조작 · 입력)
+        chip(
+          icon: s.volumeKeysOn
+              ? Icons.volume_off_outlined
+              : Icons.volume_up_outlined,
+          label: s.volumeKeysOn ? '볼륨 키 넘기기' : '볼륨 키: 음량',
+          active: s.volumeKeysOn,
+          tooltip: '볼륨 키로 쪽 넘기기 켜기/끄기 (켜면 이 화면에서는 음량이 바뀌지 않아요)',
+          onTap: () => s.update((s) {
+            final p =
+                s.volumeKeysOn ? VolumeKeyPreset.off : VolumeKeyPreset.pages;
+            s.volumeUp = p.up;
+            s.volumeDown = p.down;
+          }),
         ),
       ]),
     );

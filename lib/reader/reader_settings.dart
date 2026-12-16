@@ -4,10 +4,12 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'gap_compress.dart';
 import 'page_turn.dart';
 import 'screen_profile.dart';
 import 'spread.dart';
 import 'tap_zones.dart';
+import 'volume_keys.dart';
 
 /// 자동 넘기기 방향: 앞장(다음 쪽) / 뒷장(이전 쪽)
 enum AutoTurnDirection { forward, backward }
@@ -125,9 +127,25 @@ class ReaderSettings extends ChangeNotifier {
   ///  새 키를 써서, 업데이트하면 한 번 '한 페이지씩'으로 바뀌어요)
   bool backClosesViewer = false;
 
+  /// 볼륨 키 매핑 (기본: 둘 다 기기 음량 그대로)
+  VolumeKeyAction volumeUp = VolumeKeyAction.system;
+  VolumeKeyAction volumeDown = VolumeKeyAction.system;
+  bool get volumeKeysOn =>
+      volumeUp != VolumeKeyAction.system ||
+      volumeDown != VolumeKeyAction.system;
+
+  /// 웹툰(세로 스크롤) 컷 사이 여백 압축 (기본 끔)
+  GapCompress gapCompress = GapCompress.off;
+
+  /// 넓은 화면(태블릿 가로 · 펼친 화면)에서 서재 · 북마크를 왼쪽 목록 + 오른쪽 뷰어 2단으로
+  bool splitView = false;
+
   // ----- 앱 잠금 -----
   String? _pinHash;
   bool get appLockEnabled => _pinHash != null;
+
+  /// 불러왔는지 (테스트 · 다른 저장소에서 안전하게 쓰려고)
+  bool get isLoaded => _prefs != null;
 
   Future<void> load() async {
     await ScreenProfiles.instance.load();
@@ -161,6 +179,12 @@ class ReaderSettings extends ChangeNotifier {
     autoTurnSeconds = (_p.getInt('reader.autoTurnSeconds') ?? 5).clamp(1, 120);
     autoTurnLoop = _p.getBool('reader.autoTurnLoop') ?? false;
     backClosesViewer = _p.getBool('reader.backClosesViewer2') ?? false;
+    volumeUp = VolumeKeyAction.parse(
+        _p.getString('reader.volumeUp'), VolumeKeyAction.system);
+    volumeDown = VolumeKeyAction.parse(
+        _p.getString('reader.volumeDown'), VolumeKeyAction.system);
+    gapCompress = GapCompress.parse(_p.getString('reader.gapCompress'));
+    splitView = _p.getBool('reader.splitView') ?? false;
     _pinHash = _p.getString('reader.pinHash');
   }
 
@@ -190,6 +214,10 @@ class ReaderSettings extends ChangeNotifier {
     _p.setInt('reader.autoTurnSeconds', autoTurnSeconds);
     _p.setBool('reader.autoTurnLoop', autoTurnLoop);
     _p.setBool('reader.backClosesViewer2', backClosesViewer);
+    _p.setString('reader.volumeUp', volumeUp.name);
+    _p.setString('reader.volumeDown', volumeDown.name);
+    _p.setString('reader.gapCompress', gapCompress.name);
+    _p.setBool('reader.splitView', splitView);
     notifyListeners();
   }
 
@@ -208,6 +236,22 @@ class ReaderSettings extends ChangeNotifier {
         : _p.setInt('reader.dir.$bookPath', d.index);
     notifyListeners();
   }
+
+  // ----- 작품별 2쪽 짝 밀기 (표지 · 스캔 순서로 짝이 어긋날 때 한 쪽 밀기) -----
+  bool spreadShift(String bookPath) =>
+      _p.getBool('reader.spreadShift.$bookPath') ?? false;
+
+  void toggleSpreadShift(String bookPath) {
+    final v = !spreadShift(bookPath);
+    v
+        ? _p.setBool('reader.spreadShift.$bookPath', true)
+        : _p.remove('reader.spreadShift.$bookPath');
+    notifyListeners();
+  }
+
+  /// 이 작품의 실제 '표지 혼자' 여부 (공통 설정 ⊕ 작품별 한 쪽 밀기)
+  bool coverAloneFor(String bookPath) =>
+      coverAlone != spreadShift(bookPath);
 
   // ----- 로컬 책 이어보기 (파일 경로 → 마지막 페이지) -----
   int lastPage(String bookPath) => _p.getInt('reader.page.$bookPath') ?? 0;

@@ -12,6 +12,7 @@ import '../cache_cleaner.dart';
 import '../novel/novel_reader_screen.dart';
 import '../novel/novel_settings.dart';
 import '../reader/display_presets.dart';
+import '../reader/gap_compress.dart';
 import '../reader/library_store.dart';
 import '../reader/page_turn.dart';
 import '../reader/screen_profile.dart';
@@ -19,6 +20,7 @@ import '../reader/screen_profile.dart';
 import '../reader/reader_settings.dart';
 import '../reader/spread.dart';
 import '../reader/tap_zones.dart';
+import '../reader/volume_keys.dart';
 import '../security/app_lock.dart';
 import '../store.dart';
 import '../web/adblock.dart';
@@ -266,8 +268,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
         '읽기 · 뷰어 (만화 · 웹툰)',
         '${s.mode == ReadMode.paged ? '페이지' : '세로 스크롤'} · '
             '2쪽 ${s.spreadMode.label} · ${s.pageEffect.label}'
+            '${s.gapCompress != GapCompress.off ? ' · 여백 압축 ${s.gapCompress.label}' : ''}'
             '${s.invert ? ' · 반전' : ''}',
         [
+          _Entry(
+            '웹툰 여백 압축 세로 스크롤 컷 사이 공백 빈 여백 줄이기',
+            ListTile(
+              key: const Key('settings-gap-compress'),
+              leading: const Icon(Icons.compress),
+              title: const Text('웹툰 컷 사이 여백 압축'),
+              subtitle: const Text('세로 스크롤에서 컷 사이의 긴 흰색 · 단색 여백을 줄여요. '
+                  '그림은 그대로 두고 빈 부분만 덜 보여 줘요'),
+              trailing: SegmentedButton<GapCompress>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                segments: [
+                  for (final g in GapCompress.values)
+                    ButtonSegment(value: g, label: Text(g.label)),
+                ],
+                selected: {s.gapCompress},
+                onSelectionChanged: (v) =>
+                    s.update((s) => s.gapCompress = v.first),
+              ),
+            ),
+          ),
+          _Entry(
+            '넓은 화면 2단 보기 분할 멀티뷰 태블릿 가로 펼친 화면 왼쪽 목록 오른쪽 뷰어',
+            SwitchListTile(
+              key: const Key('settings-split-view'),
+              secondary: const Icon(Icons.vertical_split_outlined),
+              title: const Text('넓은 화면 2단 보기'),
+              subtitle: const Text('태블릿 가로 · 폴더블 펼친 화면에서 북마크 · 서재 목록을 왼쪽에 '
+                  '두고 오른쪽에서 바로 열어요'),
+              value: s.splitView,
+              onChanged: (v) => s.update((s) => s.splitView = v),
+            ),
+          ),
           _Entry(
               '폴더블 화면별 보기 설정 전면 화면 접힘 펼친 화면 대화면 폴드 1장씩', _profileBar(context)),
           const _Entry(
@@ -529,8 +565,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Icons.touch_app_outlined,
         '조작 · 입력',
         '터치존 ${s.tapZones ? '켬' : '끔'} · 휠 ${s.wheelTurnsPages ? '쪽 넘김' : '스크롤'}'
+            '${s.volumeKeysOn ? ' · 볼륨 키 넘기기' : ''}'
             '${s.keepScreenOn ? ' · 화면 켜짐 유지' : ''}',
         [
+          _Entry(
+            '볼륨 키 페이지 넘기기 음량 버튼 이전 다음 쪽 화 권 매핑',
+            _VolumeKeySettings(settings: s),
+          ),
           _Entry(
             '터치존 사용 화면 탭',
             SwitchListTile(
@@ -674,6 +715,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 leading: const SizedBox(),
                 title: const Text('PIN 바꾸기'),
                 onTap: () => setupPin(context),
+              ),
+            ),
+          _Entry(
+            '시리즈 자동 묶기 서재 1권 2권 화 묶음 그룹',
+            SwitchListTile(
+              key: const Key('settings-group-series'),
+              secondary: const Icon(Icons.collections_bookmark_outlined),
+              title: const Text('서재 시리즈 자동 묶기'),
+              subtitle: Text("'작품명 1권 · 2권', '001화 · 002화'처럼 이어지는 파일을 한 카드로 "
+                  '(전체 진행률 · 이어보기)'
+                  '${LibraryStore.instance.ungroupedSeries.isEmpty ? '' : ' · 푼 묶음 ${LibraryStore.instance.ungroupedSeries.length}개'}'),
+              value: LibraryStore.instance.groupSeries,
+              onChanged: (v) =>
+                  setState(() => LibraryStore.instance.setGroupSeries(v)),
+            ),
+          ),
+          if (LibraryStore.instance.ungroupedSeries.isNotEmpty)
+            _Entry(
+              '푼 시리즈 다시 묶기',
+              ListTile(
+                leading: const Icon(Icons.restart_alt),
+                title: const Text('푼 시리즈 묶음 되돌리기'),
+                onTap: () => setState(LibraryStore.instance.regroupAllSeries),
               ),
             ),
           _Entry.heading('백업 · 복원'),
@@ -1346,6 +1410,85 @@ class _UpdateCheckTileState extends State<_UpdateCheckTile> {
               child: CircularProgressIndicator(strokeWidth: 2))
           : const Icon(Icons.chevron_right),
       onTap: _busy ? null : _check,
+    );
+  }
+}
+
+/// 설정 > 조작 · 입력 > 볼륨 키: 켜기/끄기 + 프리셋 + 위/아래 키 직접 고르기
+class _VolumeKeySettings extends StatelessWidget {
+  final ReaderSettings settings;
+  const _VolumeKeySettings({required this.settings});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = settings;
+    final preset = VolumeKeyPreset.of(s.volumeUp, s.volumeDown);
+    Widget pick(String label, Key key, VolumeKeyAction v,
+            void Function(ReaderSettings s, VolumeKeyAction a) set) =>
+        Row(children: [
+          SizedBox(width: 56, child: Text(label)),
+          Flexible(
+            child: DropdownButton<VolumeKeyAction>(
+              key: key,
+              value: v,
+              isDense: true,
+              isExpanded: true,
+              items: [
+                for (final a in VolumeKeyAction.values)
+                  DropdownMenuItem(value: a, child: Text(a.label)),
+              ],
+              onChanged: (a) {
+                if (a != null) s.update((s) => set(s, a));
+              },
+            ),
+          ),
+        ]);
+    return Column(
+      key: const Key('settings-volume-keys'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile(
+          key: const Key('settings-volume-switch'),
+          secondary: const Icon(Icons.volume_up_outlined),
+          title: const Text('볼륨 키로 넘기기'),
+          subtitle: const Text('이미지 뷰어 · 소설 리더에서만. 넘기기로 정한 키는 그 화면에서 '
+              "음량을 바꾸지 않고, '기기 음량'으로 둔 키는 평소처럼 음량을 바꿔요"),
+          value: s.volumeKeysOn,
+          onChanged: (v) => s.update((s) {
+            final p = v ? VolumeKeyPreset.pages : VolumeKeyPreset.off;
+            s.volumeUp = p.up;
+            s.volumeDown = p.down;
+          }),
+        ),
+        if (s.volumeKeysOn)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(spacing: 6, runSpacing: 4, children: [
+                  for (final p in VolumeKeyPreset.values.skip(1))
+                    ChoiceChip(
+                      label: Text(p.label),
+                      selected: preset == p,
+                      onSelected: (_) => s.update((s) {
+                        s.volumeUp = p.up;
+                        s.volumeDown = p.down;
+                      }),
+                    ),
+                ]),
+                const SizedBox(height: 6),
+                pick('위 키', const Key('settings-volume-up'), s.volumeUp,
+                    (s, a) => s.volumeUp = a),
+                pick('아래 키', const Key('settings-volume-down'), s.volumeDown,
+                    (s, a) => s.volumeDown = a),
+                const SizedBox(height: 4),
+                Text("'이전/다음 화 · 권': 소설은 화, 만화는 같은 시리즈의 앞/뒤 권",
+                    style: Theme.of(context).textTheme.bodySmall),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
