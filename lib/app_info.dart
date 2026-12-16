@@ -8,7 +8,7 @@ const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
 const String appVersion = '1.19.0';
-const int appBuild = 42;
+const int appBuild = 43;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
