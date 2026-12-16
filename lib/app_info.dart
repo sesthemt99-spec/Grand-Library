@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.15.1';
-const int appBuild = 31;
+const String appVersion = '1.16.0';
+const int appBuild = 32;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.16.0', '웹 뷰어 하단 바 · 뒤로가기 한 페이지씩', [
+    '방문 순서 · ‹ › · 돌아가기(서비스 목록) · 새로고침 · 책갈피 · ⋮ 메뉴를 아래쪽 바로 옮겼어요 — 내비게이션 바 · 제스처 영역 위에 놓여 잘리지 않아요',
+    '위쪽은 상태바만 비우고 페이지를 더 넓게 · 지금 페이지 제목 · 주소는 ⋮ 메뉴 맨 위에',
+    '기기 뒤로가기 · 제스처는 방문 기록을 따라 한 페이지씩 뒤로, 더 뒤로 갈 페이지가 없을 때만 뷰어를 닫아요 (설정 > 웹 브라우저 · 차단에서 바로 닫기로 바꿀 수 있어요)',
+  ]),
   PatchNote('1.15.1', '소설 위 · 아래 줄 반쯤 잘림 해결', [
     '좌우 페이지: 줄 높이를 고정해 쪽 나누기와 실제 화면이 꼭 같게 — 남는 높이로 윗줄 · 아랫줄이 반쯤 걸리지 않고 온전한 줄 단위로 끊어요',
     '세로 스크롤: 본문이 상태바 · 내비게이션 바 밑으로 비치지 않고, 멈추면 맨 윗줄을 줄 경계에 맞추고 아래 반쪽 줄은 가려요',
