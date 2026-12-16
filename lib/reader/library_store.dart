@@ -434,7 +434,9 @@ class LibraryStore extends ChangeNotifier {
   /// 만화 파일 자체는 포함하지 않아요.
   /// 서재 정보(책 목록·태그·즐겨찾기·상태·이어보기 쪽)와 웹 북마크를 JSON으로 내보냅니다.
   /// 만화 파일 자체는 포함하지 않아요.
-  String exportJson({List<Map<String, dynamic>> webBookmarks = const []}) {
+  String exportJson(
+      {List<Map<String, dynamic>> webBookmarks = const [],
+      Map<String, dynamic>? displayPresets}) {
     final rs = ReaderSettings.instance;
     return const JsonEncoder.withIndent('  ').convert({
       'app': 'toonhub',
@@ -447,6 +449,8 @@ class LibraryStore extends ChangeNotifier {
           {...b.toJson(), 'lastPage': rs.lastPage(b.path)}
       ],
       if (webBookmarks.isNotEmpty) 'webBookmarks': webBookmarks,
+      // 화면별 글자 · 여백 프리셋 (예전 백업엔 없어도 그대로 가져와요)
+      if (displayPresets != null) 'displayPresets': displayPresets,
     });
   }
 
@@ -522,8 +526,13 @@ class LibraryStore extends ChangeNotifier {
     bool skipMissingFiles = false,
     bool Function(String path)? fileExists,
     void Function(List<Map<String, dynamic>> webBookmarks)? onWebBookmarks,
+    void Function(Map<String, dynamic> presets)? onDisplayPresets,
   }) {
     final data = _parseBackup(text);
+    final dp = data['displayPresets'];
+    if (dp is Map && onDisplayPresets != null) {
+      onDisplayPresets(Map<String, dynamic>.from(dp));
+    }
     final exists = fileExists ?? _exists;
     var n = 0;
     for (final e in (data['books'] ?? const []) as List) {

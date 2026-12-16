@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_info.dart';
 import 'novel/novel_settings.dart';
+import 'reader/display_presets.dart';
 import 'reader/library_store.dart';
 import 'reader/reader_settings.dart';
 import 'screens/home_screen.dart';
@@ -18,6 +19,7 @@ Future<void> main() async {
   await LibraryStore.instance.load();
   await NovelSettings.instance.load();
   await AdBlockStore.instance.load();
+  await DisplayPresets.instance.load(); // 소설 설정 다음 (지금 값 이어받기)
   runApp(ToonHubApp(store: store));
 }
 
@@ -69,7 +71,9 @@ class _ToonHubAppState extends State<ToonHubApp> {
         brightness: Brightness.dark,
         useMaterial3: true,
       ),
-      builder: (context, child) => AppLockGate(child: child!),
+      // 화면 형태(커버 · 펼침 · 태블릿 세로/가로)를 지켜보며 글자 · 여백 프리셋 적용
+      builder: (context, child) =>
+          DisplayProfileObserver(child: AppLockGate(child: child!)),
       home: HomeScreen(store: widget.store),
     );
   }
