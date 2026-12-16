@@ -20,6 +20,7 @@ import 'adblock_rules_sheet.dart';
 import 'viewer_bar_widgets.dart';
 import '../web/adblock.dart';
 import '../web/adblock_store.dart';
+import '../web/fixed_bottom.dart';
 import '../web/history_nav.dart';
 import '../web/novel_extract.dart';
 import '../web/security_check.dart';
@@ -1760,167 +1761,181 @@ class _ViewerScreenState extends State<ViewerScreen> {
         child: Focus(
           autofocus: true,
           child: Scaffold(
-            // 위쪽: 앱 바 없이 상태바만 비움 · 아래쪽: 버튼 바 (내비 바 위로)
-            bottomNavigationBar: _immersive ? null : _bottomBar(),
+            // 위쪽: 앱 바 없이 상태바만 비움 · 아래쪽: 버튼 바 (내비 바 위로).
+            // 웹뷰는 하단 바 바로 위에서 끝나요 (ViewerBodyLayout).
             body: SafeArea(
               bottom: false,
               left: false,
               right: false,
-              child: Stack(children: [
-                // PC 보기는 PC용 UA가 준비된 뒤에 열어야 모바일 주소로 갔다가
-                // 다시 바뀌는 일(잘못된 리다이렉트)이 없어요.
-                if (_desktop && _isAndroid && _desktopUA == null)
-                  const Center(child: CircularProgressIndicator())
-                else
-                  Listener(
-                    // 마우스 뒤로/앞으로 버튼 = 사이트 안 이전/다음 페이지
-                    onPointerDown: _onPointerDown,
-                    child: InAppWebView(
-                      key: ValueKey(_desktop),
-                      initialUrlRequest: URLRequest(url: WebUri(_startUrl)),
-                      initialSettings: InAppWebViewSettings(
-                        // 첫 페이지부터 광고 · 트래커 요청 차단
-                        contentBlockers: _blockersFor(_policyFor(_startUrl)),
-                        // 꾸민 UA는 안드로이드 PC 보기에서만 (기기 정보와 어긋나지 않는 모양),
-                        // 보안 확인이 뜬 사이트는 웹뷰 기본 UA
-                        userAgent: _userAgentFor(_startUrl),
-                        preferredContentMode: _desktop
-                            ? UserPreferredContentMode.DESKTOP
-                            : UserPreferredContentMode.RECOMMENDED,
-                        javaScriptEnabled: true,
-                        domStorageEnabled: true,
-                        databaseEnabled: true,
-                        // 보안 확인(Turnstile)은 다른 도메인 iframe의 쿠키 · 저장소를 써요
-                        thirdPartyCookiesEnabled: true,
-                        sharedCookiesEnabled: true,
-                        cacheEnabled: true,
-                        incognito: false,
-                        useShouldOverrideUrlLoading: true,
-                        supportZoom: true,
-                        builtInZoomControls: true,
-                        displayZoomControls: false,
-                        useWideViewPort: true,
-                        loadWithOverviewMode: true,
-                        mediaPlaybackRequiresUserGesture: false,
-                        allowsInlineMediaPlayback: true,
-                        // 아이패드 가장자리 밀기 = 사이트 안 뒤로. 바로 닫기일 땐 꺼서
-                        // 제스처가 웹뷰 기록을 되감지 않게 해요.
-                        allowsBackForwardNavigationGestures: !_closeOnBack,
-                        supportMultipleWindows: true,
-                        javaScriptCanOpenWindowsAutomatically: true,
-                        mixedContentMode:
-                            MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
-                      ),
-                      initialUserScripts: UnmodifiableListView([
-                        UserScript(
-                          source: skipOnSecurityCheck(_tapZoneJs),
-                          injectionTime:
-                              UserScriptInjectionTime.AT_DOCUMENT_END,
+              child: ViewerBodyLayout(
+                bottomBar: _immersive ? null : _bottomBar(),
+                onBodySize: _onWebAreaSize,
+                keyboardOpen: MediaQuery.viewInsetsOf(context).bottom > 0,
+                body: Stack(children: [
+                  // PC 보기는 PC용 UA가 준비된 뒤에 열어야 모바일 주소로 갔다가
+                  // 다시 바뀌는 일(잘못된 리다이렉트)이 없어요.
+                  if (_desktop && _isAndroid && _desktopUA == null)
+                    const Center(child: CircularProgressIndicator())
+                  else
+                    Listener(
+                      // 마우스 뒤로/앞으로 버튼 = 사이트 안 이전/다음 페이지
+                      onPointerDown: _onPointerDown,
+                      child: InAppWebView(
+                        key: ValueKey(_desktop),
+                        initialUrlRequest: URLRequest(url: WebUri(_startUrl)),
+                        initialSettings: InAppWebViewSettings(
+                          // 첫 페이지부터 광고 · 트래커 요청 차단
+                          contentBlockers: _blockersFor(_policyFor(_startUrl)),
+                          // 꾸민 UA는 안드로이드 PC 보기에서만 (기기 정보와 어긋나지 않는 모양),
+                          // 보안 확인이 뜬 사이트는 웹뷰 기본 UA
+                          userAgent: _userAgentFor(_startUrl),
+                          preferredContentMode: _desktop
+                              ? UserPreferredContentMode.DESKTOP
+                              : UserPreferredContentMode.RECOMMENDED,
+                          javaScriptEnabled: true,
+                          domStorageEnabled: true,
+                          databaseEnabled: true,
+                          // 보안 확인(Turnstile)은 다른 도메인 iframe의 쿠키 · 저장소를 써요
+                          thirdPartyCookiesEnabled: true,
+                          sharedCookiesEnabled: true,
+                          cacheEnabled: true,
+                          incognito: false,
+                          useShouldOverrideUrlLoading: true,
+                          supportZoom: true,
+                          builtInZoomControls: true,
+                          displayZoomControls: false,
+                          useWideViewPort: true,
+                          loadWithOverviewMode: true,
+                          mediaPlaybackRequiresUserGesture: false,
+                          allowsInlineMediaPlayback: true,
+                          // 아이패드 가장자리 밀기 = 사이트 안 뒤로. 바로 닫기일 땐 꺼서
+                          // 제스처가 웹뷰 기록을 되감지 않게 해요.
+                          allowsBackForwardNavigationGestures: !_closeOnBack,
+                          supportMultipleWindows: true,
+                          javaScriptCanOpenWindowsAutomatically: true,
+                          mixedContentMode:
+                              MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
                         ),
-                        // 첫 페이지부터 광고 차단 · 알림창 막기 (설정은 뒤에서 바뀌면 다시 적용)
-                        ..._adblockScripts(_startUrl),
-                      ]),
-                      onWebViewCreated: (c) {
-                        _c = c;
-                        // 처음 넣은 스크립트와 같은 설정이면 다시 넣지 않도록 서명 기록
-                        _appliedSig = _policySig(_startUrl);
-                        c.addJavaScriptHandler(
-                          handlerName: 'toonhubTap',
-                          callback: (args) => _onPageTap(args),
-                        );
-                      },
-                      shouldOverrideUrlLoading: _onNavigate,
-                      onCreateWindow: _onCreateWindow,
-                      onReceivedError: _onError,
-                      onReceivedHttpError: _onHttpError,
-                      onProgressChanged: (c, p) =>
-                          setState(() => _progress = p / 100),
-                      onTitleChanged: (c, t) {
-                        if (t == null) return;
-                        setState(() => _title = t);
-                        if (looksLikeSecurityCheckTitle(t)) {
-                          _onSecurityCheckSeen();
-                          return;
-                        }
-                        _record();
-                      },
-                      onUpdateVisitedHistory: (c, url, _) {
-                        if (url == null) return;
-                        setState(() => _url = url.toString());
-                        _record();
-                        _refreshNav();
-                      },
-                      onLoadStart: (c, url) => _onLoadStart(c, url),
-                      onJsAlert: _onJsAlert,
-                      onJsConfirm: _onJsConfirm,
-                      onJsPrompt: _onJsPrompt,
-                      onJsBeforeUnload: _onJsBeforeUnload,
-                      onLoadStop: (c, url) async {
-                        _loadStoppedAt = DateTime.now();
-                        _applyPageSettings(force: true); // 새 페이지에 필터 · 터치존
-                        if (url != null &&
-                            !_skipKeys.contains(historyKey(url.toString())) &&
-                            blockReason(
-                                    url.toString(),
-                                    _policyFor(_lastGoodUrl.isEmpty
-                                        ? url.toString()
-                                        : _lastGoodUrl)) ==
-                                null) {
-                          _lastGoodUrl = url.toString();
-                          _okKeys.add(historyKey(url.toString()));
-                        }
-                        _applyPageAdblock(); // 광고 자리 숨기기 · (강화) 안내 막 치우기
-
-                        final t = await c.getTitle();
-                        if (url != null) {
-                          _url = url.toString();
-                          if (t != null) _title = t;
-                          await _checkSecurity(c); // 보안 확인 화면인지 먼저
+                        initialUserScripts: UnmodifiableListView([
+                          UserScript(
+                            source: skipOnSecurityCheck(_tapZoneJs),
+                            injectionTime:
+                                UserScriptInjectionTime.AT_DOCUMENT_END,
+                          ),
+                          // 첫 페이지부터 광고 차단 · 알림창 막기 (설정은 뒤에서 바뀌면 다시 적용)
+                          ..._adblockScripts(_startUrl),
+                          // 아래쪽 고정 버튼(^/v 화살표 등)이 보이는 영역 밖으로 밀려나지 않게
+                          UserScript(
+                            source: fixedBottomGuardJs(),
+                            injectionTime:
+                                UserScriptInjectionTime.AT_DOCUMENT_END,
+                          ),
+                        ]),
+                        onWebViewCreated: (c) {
+                          _c = c;
+                          // 처음 넣은 스크립트와 같은 설정이면 다시 넣지 않도록 서명 기록
+                          _appliedSig = _policySig(_startUrl);
+                          c.addJavaScriptHandler(
+                            handlerName: 'toonhubTap',
+                            callback: (args) => _onPageTap(args),
+                          );
+                        },
+                        shouldOverrideUrlLoading: _onNavigate,
+                        onCreateWindow: _onCreateWindow,
+                        onReceivedError: _onError,
+                        onReceivedHttpError: _onHttpError,
+                        onProgressChanged: (c, p) =>
+                            setState(() => _progress = p / 100),
+                        onTitleChanged: (c, t) {
+                          if (t == null) return;
+                          setState(() => _title = t);
+                          if (looksLikeSecurityCheckTitle(t)) {
+                            _onSecurityCheckSeen();
+                            return;
+                          }
                           _record();
-                        }
-                        _refreshNav();
-                        final wait = _novelLoad;
-                        if (wait != null && !wait.isCompleted) {
-                          wait.complete(url?.toString());
-                        }
-                        if (_novelDetected)
-                          setState(() => _novelDetected = false);
-                        _scheduleNovelDetect();
-                      },
+                        },
+                        onUpdateVisitedHistory: (c, url, _) {
+                          if (url == null) return;
+                          setState(() => _url = url.toString());
+                          _record();
+                          _refreshNav();
+                        },
+                        onLoadStart: (c, url) => _onLoadStart(c, url),
+                        onJsAlert: _onJsAlert,
+                        onJsConfirm: _onJsConfirm,
+                        onJsPrompt: _onJsPrompt,
+                        onJsBeforeUnload: _onJsBeforeUnload,
+                        onLoadStop: (c, url) async {
+                          _loadStoppedAt = DateTime.now();
+                          _applyPageSettings(force: true); // 새 페이지에 필터 · 터치존
+                          if (url != null &&
+                              !_skipKeys.contains(historyKey(url.toString())) &&
+                              blockReason(
+                                      url.toString(),
+                                      _policyFor(_lastGoodUrl.isEmpty
+                                          ? url.toString()
+                                          : _lastGoodUrl)) ==
+                                  null) {
+                            _lastGoodUrl = url.toString();
+                            _okKeys.add(historyKey(url.toString()));
+                          }
+                          _applyPageAdblock(); // 광고 자리 숨기기 · (강화) 안내 막 치우기
+                          _sendWebArea(); // 새 페이지에 보이는 웹뷰 크기 알려 주기
+
+                          final t = await c.getTitle();
+                          if (url != null) {
+                            _url = url.toString();
+                            if (t != null) _title = t;
+                            await _checkSecurity(c); // 보안 확인 화면인지 먼저
+                            _record();
+                          }
+                          _refreshNav();
+                          final wait = _novelLoad;
+                          if (wait != null && !wait.isCompleted) {
+                            wait.complete(url?.toString());
+                          }
+                          if (_novelDetected)
+                            setState(() => _novelDetected = false);
+                          _scheduleNovelDetect();
+                        },
+                      ),
                     ),
-                  ),
-                const Positioned.fill(child: NightFilterOverlay()),
-                if (_autoScroll != null) _autoScrollPill(),
-                if (_turnTimer != null) _autoTurnPill(),
-                if (_securityCheck && !_securityBannerClosed) _securityBanner(),
-                if (_novelDetected &&
-                    !_inNovelReader &&
-                    _autoScroll == null &&
-                    _turnTimer == null)
-                  _novelQuickAction(),
-                if (_progress < 1)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    child: LinearProgressIndicator(value: _progress),
-                  ),
-                if (_immersive)
-                  Positioned(
-                    right: 12,
-                    bottom: 12,
-                    child: SafeArea(
-                      child: Opacity(
-                        opacity: 0.6,
-                        child: FloatingActionButton.small(
-                          tooltip: '전체화면 끄기',
-                          onPressed: () => _setImmersive(false),
-                          child: const Icon(Icons.fullscreen_exit),
+                  const Positioned.fill(child: NightFilterOverlay()),
+                  if (_autoScroll != null) _autoScrollPill(),
+                  if (_turnTimer != null) _autoTurnPill(),
+                  if (_securityCheck && !_securityBannerClosed)
+                    _securityBanner(),
+                  if (_novelDetected &&
+                      !_inNovelReader &&
+                      _autoScroll == null &&
+                      _turnTimer == null)
+                    _novelQuickAction(),
+                  if (_progress < 1)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: LinearProgressIndicator(value: _progress),
+                    ),
+                  // 전체화면 끄기는 오른쪽 위 (오른쪽 아래 페이지 화살표를 가리지 않게)
+                  if (_immersive)
+                    Positioned(
+                      right: 12,
+                      top: 12,
+                      child: SafeArea(
+                        child: Opacity(
+                          opacity: 0.6,
+                          child: FloatingActionButton.small(
+                            tooltip: '전체화면 끄기',
+                            onPressed: () => _setImmersive(false),
+                            child: const Icon(Icons.fullscreen_exit),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ]),
+                ]),
+              ),
             ),
           ),
         ),
@@ -1928,9 +1943,25 @@ class _ViewerScreenState extends State<ViewerScreen> {
     );
   }
 
-  /// 빠른 액션: 소설 본문 페이지면 오른쪽 아래에 '소설 리더' 버튼
+  /// 웹뷰가 실제로 보이는 크기 (페이지 고정 버튼 지키기에 알려 줌)
+  Size _webArea = Size.zero;
+
+  void _onWebAreaSize(Size s) {
+    if (!mounted || s == _webArea) return;
+    _webArea = s;
+    _sendWebArea();
+  }
+
+  void _sendWebArea() {
+    final s = _webArea;
+    if (s.isEmpty) return;
+    _c?.evaluateJavascript(source: setViewJs(s.width, s.height));
+  }
+
+  /// 빠른 액션: 소설 본문 페이지면 왼쪽 아래에 '소설 리더' 버튼
+  // (오른쪽 아래는 페이지의 위/아래 이동 화살표 자리라 왼쪽에 둬요)
   Widget _novelQuickAction() => Positioned(
-        right: 16,
+        left: 16,
         bottom: 16,
         child: SafeArea(
           child: FloatingActionButton.extended(

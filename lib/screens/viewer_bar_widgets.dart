@@ -327,3 +327,69 @@ class ViewerBottomBar extends StatelessWidget {
     );
   }
 }
+
+/// 웹 뷰어 본문 + 하단 바 배치.
+/// - 웹뷰 영역은 하단 바 '바로 위'에서 끝나요 (바 · 기기 내비게이션 바 뒤로 겹쳐 들어가지 않음).
+///   그래서 페이지의 오른쪽 아래 고정 버튼(^/v 화살표 등)이 바에 가리지 않아요.
+/// - 하단 바를 숨기면(전체화면): 기기 내비게이션/제스처 영역(viewPadding.bottom)이 있으면
+///   그만큼만 비우고, 없으면 화면 끝까지 — 남는 빈 여백 없이.
+/// - 키보드가 뜨면 바를 숨기고 웹뷰가 키보드 바로 위에서 끝나요.
+class ViewerBodyLayout extends StatelessWidget {
+  final Widget body;
+  final Widget? bottomBar;
+
+  /// 웹뷰 영역 크기가 바뀔 때 (페이지에 보이는 크기를 알려 줄 때 사용)
+  final ValueChanged<Size>? onBodySize;
+
+  /// 키보드가 떠 있는지. Scaffold가 본문에서 키보드 높이를 빼고 알려 주지 않아서
+  /// Scaffold 바깥(화면 전체)의 MediaQuery로 판단해 넘겨줘요.
+  final bool keyboardOpen;
+
+  const ViewerBodyLayout({
+    super.key,
+    required this.body,
+    this.bottomBar,
+    this.onBodySize,
+    this.keyboardOpen = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final keyboard =
+        keyboardOpen || MediaQuery.viewInsetsOf(context).bottom > 0;
+    final bar = keyboard ? null : bottomBar;
+    // 바가 없을 때만 직접 비움 (바는 스스로 인셋 위로 올라가요). 키보드가 떠 있으면
+    // 내비게이션 바는 키보드 밑이라 비울 필요 없음.
+    final gap =
+        bar != null || keyboard ? 0.0 : ViewerBottomBar.bottomInset(context);
+    return Column(children: [
+      Expanded(
+        child: LayoutBuilder(builder: (context, c) {
+          final size = c.biggest;
+          if (onBodySize != null) {
+            WidgetsBinding.instance
+                .addPostFrameCallback((_) => onBodySize!(size));
+          }
+          // 웹뷰 영역 안쪽 위젯(떠 있는 버튼 등)은 아래 인셋을 다시 비우지 않게
+          return MediaQuery.removePadding(
+            context: context,
+            removeBottom: true,
+            child: MediaQuery.removeViewInsets(
+              context: context,
+              removeBottom: true,
+              child: KeyedSubtree(
+                  key: const ValueKey('viewer-web-area'), child: body),
+            ),
+          );
+        }),
+      ),
+      if (bar != null) bar,
+      if (gap > 0)
+        ColoredBox(
+          key: const ValueKey('viewer-bottom-gap'),
+          color: Theme.of(context).colorScheme.surface,
+          child: SizedBox(height: gap, width: double.infinity),
+        ),
+    ]);
+  }
+}
