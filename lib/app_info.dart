@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.16.0';
-const int appBuild = 32;
+const String appVersion = '1.16.1';
+const int appBuild = 33;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.16.1', '웹 페이지 오른쪽 아래 ^/v 버튼 가림 해결', [
+    '웹뷰가 하단 바 · 기기 내비게이션/제스처 영역 뒤로 들어가지 않고 하단 바 바로 위에서 끝나요',
+    'PC판 페이지의 오른쪽 아래 위/아래 이동 화살표(고정 버튼)가 화면 밖으로 밀려나면 보이는 곳으로 올려 온전히 보이고 눌려요',
+    '전체화면(바 숨김) · 키보드 · 폴드 전면/펼침 · 태블릿에서도 잘림이나 빈 여백 없이 · 앱의 소설 리더 · 전체화면 끄기 버튼은 오른쪽 아래를 비켜 놓았어요',
+  ]),
   PatchNote('1.16.0', '웹 뷰어 하단 바 · 뒤로가기 한 페이지씩', [
     '방문 순서 · ‹ › · 돌아가기(서비스 목록) · 새로고침 · 책갈피 · ⋮ 메뉴를 아래쪽 바로 옮겼어요 — 내비게이션 바 · 제스처 영역 위에 놓여 잘리지 않아요',
     '위쪽은 상태바만 비우고 페이지를 더 넓게 · 지금 페이지 제목 · 주소는 ⋮ 메뉴 맨 위에',
