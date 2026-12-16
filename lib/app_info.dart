@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.17.2';
-const int appBuild = 36;
+const String appVersion = '1.18.0';
+const int appBuild = 37;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.18.0', '앱 안에서 업데이트 알림 · 다운로드', [
+    '앱을 켜면 백그라운드에서 GitHub 릴리스의 새 버전을 확인해 안내해요 (현재 · 최신 버전, 변경 요약) — 나중에 / 이 버전 건너뛰기 / 업데이트 다운로드',
+    '업데이트 다운로드: 앱 안에서 APK를 받아 확인값(SHA-256)을 검사한 뒤 설치 화면을 바로 열어 덮어쓰기 업데이트 · 안 되면 브라우저로 받기',
+    '설정 > 서재 · 데이터 · 보안 > 앱 정보 > 업데이트 확인 · 인터넷 오류나 호출 제한은 조용히 넘어가고 직접 확인할 때만 알려 줘요',
+  ]),
   PatchNote('1.17.2', 'GitHub Release 에 서명된 APK 자동 업로드', [
     'v로 시작하는 태그(예: v1.17.2)를 올리면 고정 키로 서명한 APK가 GitHub Release 에 자동으로 올라가요 — 받아서 기존 앱 위에 바로 덮어써 설치',
     'Release 제목 · 본문에 버전과 이 패치노트(변경 요약), 지난 버전 이후 커밋, 서명 지문이 들어가요',

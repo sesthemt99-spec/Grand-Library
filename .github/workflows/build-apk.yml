@@ -57,6 +57,10 @@ jobs:
           f=$(ls android/app/build.gradle* | head -1)
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = maxOf(21, flutter.minSdkVersion)/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion Math.max(21, flutter.minSdkVersion)/' "$f"
 
+      # 인앱 업데이트: 받은 APK로 설치 화면 열기 (REQUEST_INSTALL_PACKAGES · FileProvider · 채널)
+      - name: In-app update install support
+        run: python3 tool/android_update_install.py android
+
       - name: Launcher icon (Grand Library, all densities + adaptive)
         run: |
           cp -r branding/android/res/. android/app/src/main/res/
