@@ -22,6 +22,7 @@ import '../security/app_lock.dart';
 import '../store.dart';
 import '../web/adblock.dart';
 import '../web/adblock_store.dart';
+import '../update/update_flow.dart';
 import 'about_screen.dart';
 import 'adblock_rules_sheet.dart';
 
@@ -720,6 +721,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const _Entry(
+            '업데이트 확인 새 버전 최신 버전 GitHub 릴리스 다운로드',
+            _UpdateCheckTile(),
+          ),
+          const _Entry(
             '제작자 제작 멍때림1호 만든 사람',
             ListTile(
               key: Key('settings-author'),
@@ -1293,6 +1298,45 @@ class _AdblockSettings extends StatelessWidget {
           ),
         ]);
       },
+    );
+  }
+}
+
+/// 설정 > 앱 정보 > 업데이트 확인 (GitHub Releases)
+class _UpdateCheckTile extends StatefulWidget {
+  const _UpdateCheckTile();
+
+  @override
+  State<_UpdateCheckTile> createState() => _UpdateCheckTileState();
+}
+
+class _UpdateCheckTileState extends State<_UpdateCheckTile> {
+  bool _busy = false;
+
+  Future<void> _check() async {
+    setState(() => _busy = true);
+    try {
+      await UpdateFlow.run(context, manual: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      key: const Key('settings-update-check'),
+      leading: const Icon(Icons.system_update_alt),
+      title: const Text('업데이트 확인'),
+      subtitle: const Text('현재 v$appVersion · GitHub 릴리스에서 새 버전을 찾아 '
+          '받아서 바로 덮어쓰기 설치해요'),
+      trailing: _busy
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2))
+          : const Icon(Icons.chevron_right),
+      onTap: _busy ? null : _check,
     );
   }
 }

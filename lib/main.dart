@@ -8,6 +8,7 @@ import 'screens/home_screen.dart';
 import 'security/app_lock.dart';
 import 'web/adblock_store.dart';
 import 'store.dart';
+import 'update/update_flow.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,12 +31,16 @@ class ToonHubApp extends StatefulWidget {
 
 class _ToonHubAppState extends State<ToonHubApp> {
   ThemeMode _mode = ThemeMode.system;
+  final _nav = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
     super.initState();
     _mode = widget.store.themeMode;
     widget.store.addListener(_onStore);
+    // 새 버전 확인: 첫 화면이 뜬 뒤 백그라운드에서 (실패해도 조용히)
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => UpdateFlow.scheduleStartupCheck(_nav));
   }
 
   void _onStore() {
@@ -55,6 +60,7 @@ class _ToonHubAppState extends State<ToonHubApp> {
     const seed = Color(0xFF00B860);
     return MaterialApp(
       title: appName,
+      navigatorKey: _nav,
       debugShowCheckedModeBanner: false,
       themeMode: _mode,
       theme: ThemeData(colorSchemeSeed: seed, useMaterial3: true),
