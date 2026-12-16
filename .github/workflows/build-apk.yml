@@ -179,7 +179,7 @@ jobs:
         run: |
           python3 tool/android_signing.py android
           if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "::warning title=서명 키 없음::GitHub Secrets(ANDROID_KEYSTORE_BASE64 등)가 없어 임시 debug 키로 서명해요. 이 APK는 기존 설치본 위에 덮어쓰기가 안 돼요. README의 '덮어쓰기 업그레이드용 서명 키' 참고."
+            echo "::warning title=서명 키 없음::GitHub Secrets(ANDROID_KEYSTORE_BASE64 등)가 없어 임시 debug 키로 서명해요. 이 APK는 기존 설치본 위에 덮어쓰기가 안 돼요. README의 '고정 서명 키 (GitHub Secrets)' 참고."
             echo "GL_SIGNING=debug" >> "$GITHUB_ENV"
             exit 0
           fi
