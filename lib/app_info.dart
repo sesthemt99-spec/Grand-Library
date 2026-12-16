@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.17.1';
-const int appBuild = 35;
+const String appVersion = '1.17.2';
+const int appBuild = 36;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.17.2', 'GitHub Release 에 서명된 APK 자동 업로드', [
+    'v로 시작하는 태그(예: v1.17.2)를 올리면 고정 키로 서명한 APK가 GitHub Release 에 자동으로 올라가요 — 받아서 기존 앱 위에 바로 덮어써 설치',
+    'Release 제목 · 본문에 버전과 이 패치노트(변경 요약), 지난 버전 이후 커밋, 서명 지문이 들어가요',
+    '태그 버전이 앱 버전과 다르거나 고정 키가 없으면 Release 에 올리지 않아요 · 기존 Actions 아티팩트도 그대로',
+  ]),
   PatchNote('1.17.1', '고정 서명 키로 덮어쓰기 업그레이드', [
     'APK를 매번 바뀌던 임시(debug) 키 대신 고정 키로 서명해, 새 버전을 기존 설치본 위에 바로 덮어써 설치할 수 있어요 (서재 · 북마크 · 설정 그대로)',
     '고정 키로 처음 바꿀 때만 한 번 지우고 다시 설치 — 그 전에 설정 > 백업 · 복원에서 서재 · 북마크를 내보내 두세요',

@@ -1,14 +1,37 @@
 name: Build APK
 
 on:
+  # 브랜치 푸시: 빌드 + Artifacts 업로드 (예전과 같음)
+  # v* 태그 푸시 (예: v1.17.2): 빌드 + Artifacts + GitHub Release 에 서명된 APK 첨부
   push:
+    branches: ['**']
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'GitHub Release 에도 APK 올리기'
+        type: boolean
+        default: false
+      tag:
+        description: 'Release 태그 (비우면 v + pubspec 버전, 예: v1.17.2). 없는 태그면 이 커밋에 새로 만들어요'
+        type: string
+        default: ''
+
+# Release 만들기 · APK 첨부에 필요 (그 밖엔 읽기만)
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # 태그 푸시이거나, 수동 실행에서 'release' 를 켰을 때만 Release 에 올려요
+      GL_RELEASE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.release) }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Release 본문에 '지난 태그 이후 커밋'을 넣으려고 기록 · 태그 전체를 받아요
+          fetch-depth: 0
 
       - uses: actions/setup-java@v6
         with:
@@ -114,6 +137,7 @@ jobs:
           out=$("$signer" verify --print-certs "$apk")
           sha=$(echo "$out" | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
           echo "서명 인증서 SHA-256: $sha ($GL_SIGNING)"
+          echo "GL_CERT_SHA256=$sha" >> "$GITHUB_ENV"
           {
             echo "### APK 서명"
             echo "- 키: \`$GL_SIGNING\`"
@@ -135,3 +159,61 @@ jobs:
           # 고정 키가 아니면(debug) 이름에 표시해 덮어쓰기 안 되는 APK임을 알 수 있게
           name: ${{ env.GL_SIGNING == 'debug' && 'grand-library-apk-debugkey' || 'grand-library-apk' }}
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      # ---------- GitHub Release (v* 태그 · 수동 실행 'release') ----------
+      - name: Release — 태그 · 버전 · 서명 확인
+        if: env.GL_RELEASE == 'true'
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag="v$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')"
+          fi
+          case "$tag" in v*) ;; *) echo "::error::Release 태그는 v 로 시작해야 해요: $tag"; exit 1;; esac
+          # 태그 버전 = 앱 버전 (pubspec · app_info) 이어야 올려요 — 잘못 붙인 태그로 엉뚱한 APK가 올라가지 않게
+          python3 tool/release_notes.py "$tag" --check-version > /dev/null
+          # 덮어쓰기 설치가 되는 고정 키 APK만 Release 에 올려요
+          if [ "$GL_SIGNING" != "release" ]; then
+            echo "::error::고정 서명 키(Secrets)가 없어 debug 키로 서명됐어요. Release 에는 올리지 않아요."; exit 1
+          fi
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)
+          echo "GL_TAG=$tag" >> "$GITHUB_ENV"
+          echo "GL_PREV_TAG=$prev" >> "$GITHUB_ENV"
+          echo "Release 태그: $tag (이전: ${prev:-없음})"
+
+      - name: Release — 제목 · 본문 · 파일 준비
+        if: env.GL_RELEASE == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          out="$RUNNER_TEMP/release/grand-library-$GL_TAG.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$out"
+          (cd "$RUNNER_TEMP/release" && sha256sum "grand-library-$GL_TAG.apk" > "grand-library-$GL_TAG.apk.sha256")
+          python3 tool/release_notes.py "$GL_TAG" --prev-tag "$GL_PREV_TAG" --sha256 "$GL_CERT_SHA256" \
+            --title-out "$RUNNER_TEMP/release/title.txt" --notes-out "$RUNNER_TEMP/release/notes.md"
+          cat "$RUNNER_TEMP/release/title.txt"; echo; cat "$RUNNER_TEMP/release/notes.md"
+
+      - name: Release — 만들기 또는 기존 Release 에 첨부
+        if: env.GL_RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d="$RUNNER_TEMP/release"
+          files=("$d/grand-library-$GL_TAG.apk" "$d/grand-library-$GL_TAG.apk.sha256")
+          title=$(cat "$d/title.txt")
+          if gh release view "$GL_TAG" > /dev/null 2>&1; then
+            # 이미 있으면: 같은 이름 파일은 바꿔 끼우고 제목 · 본문을 새로 맞춰요
+            gh release upload "$GL_TAG" "${files[@]}" --clobber
+            gh release edit "$GL_TAG" --title "$title" --notes-file "$d/notes.md"
+          else
+            # 없으면 새로 (수동 실행으로 태그가 없을 땐 이 커밋에 태그를 만들어요)
+            gh release create "$GL_TAG" "${files[@]}" --title "$title" \
+              --notes-file "$d/notes.md" --target "$GITHUB_SHA"
+          fi
+          url=$(gh release view "$GL_TAG" --json url -q .url)
+          echo "### GitHub Release" >> "$GITHUB_STEP_SUMMARY"
+          echo "- [$title]($url)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Release: $url"
