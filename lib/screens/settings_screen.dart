@@ -613,8 +613,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: const Text('뒤로가기로 바로 닫기'),
               subtitle: Text(s.backClosesViewer
                   ? '뒤로가기를 누르면 사이트 안 페이지를 되감지 않고 바로 목록으로 돌아가요. '
-                      '사이트 안 뒤로는 위쪽 ← 버튼으로.'
-                  : '뒤로가기를 누르면 사이트 안에서 한 단계씩 뒤로 가고, 처음 페이지에서 닫혀요.'),
+                      '사이트 안 뒤로는 아래쪽 ‹ 버튼으로.'
+                  : '뒤로가기를 누르면 방문 기록을 따라 한 페이지씩 뒤로 가고, '
+                      '더 뒤로 갈 페이지가 없을 때만 닫혀요. (기본)'),
               value: s.backClosesViewer,
               onChanged: (v) => s.update((s) => s.backClosesViewer = v),
             ),

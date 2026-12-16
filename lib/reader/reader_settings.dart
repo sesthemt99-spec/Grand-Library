@@ -119,8 +119,11 @@ class ReaderSettings extends ChangeNotifier {
   bool autoTurnLoop = false; // 끝(처음)에 닿으면 반복할지
 
   // ----- 웹 뷰어 -----
-  /// true(기본): 뒤로가기를 누르면 페이지 기록을 되감지 않고 바로 뷰어를 닫음
-  bool backClosesViewer = true;
+  /// true: 뒤로가기를 누르면 페이지 기록을 되감지 않고 바로 뷰어를 닫음.
+  /// false(기본, v1.16~): 웹뷰 방문 기록으로 한 페이지씩 뒤로, 더 없을 때만 닫기.
+  /// (예전 기본값 true가 저장된 키 'reader.backClosesViewer'는 그대로 두고
+  ///  새 키를 써서, 업데이트하면 한 번 '한 페이지씩'으로 바뀌어요)
+  bool backClosesViewer = false;
 
   // ----- 앱 잠금 -----
   String? _pinHash;
@@ -157,7 +160,7 @@ class ReaderSettings extends ChangeNotifier {
             .clamp(0, AutoTurnDirection.values.length - 1)];
     autoTurnSeconds = (_p.getInt('reader.autoTurnSeconds') ?? 5).clamp(1, 120);
     autoTurnLoop = _p.getBool('reader.autoTurnLoop') ?? false;
-    backClosesViewer = _p.getBool('reader.backClosesViewer') ?? true;
+    backClosesViewer = _p.getBool('reader.backClosesViewer2') ?? false;
     _pinHash = _p.getString('reader.pinHash');
   }
 
@@ -186,7 +189,7 @@ class ReaderSettings extends ChangeNotifier {
     _p.setInt('reader.autoTurnDirection', autoTurnDirection.index);
     _p.setInt('reader.autoTurnSeconds', autoTurnSeconds);
     _p.setBool('reader.autoTurnLoop', autoTurnLoop);
-    _p.setBool('reader.backClosesViewer', backClosesViewer);
+    _p.setBool('reader.backClosesViewer2', backClosesViewer);
     notifyListeners();
   }
 

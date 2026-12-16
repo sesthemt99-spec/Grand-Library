@@ -33,19 +33,29 @@ void main() {
     expect(s.autoTurnDirection, AutoTurnDirection.forward);
     expect(s.autoTurnSeconds, 5);
     expect(s.autoTurnLoop, isFalse);
-    expect(s.backClosesViewer, isTrue); // 기본: 뒤로가기로 바로 닫기
+    expect(s.backClosesViewer, isFalse); // 기본: 방문 기록으로 한 페이지씩 뒤로
 
     s.update((s) {
       s.autoTurnDirection = AutoTurnDirection.backward;
       s.autoTurnSeconds = 15;
       s.autoTurnLoop = true;
-      s.backClosesViewer = false;
+      s.backClosesViewer = true;
     });
     await s.load(); // 다시 읽어도 유지
     expect(s.autoTurnDirection, AutoTurnDirection.backward);
     expect(s.autoTurnSeconds, 15);
     expect(s.autoTurnLoop, isTrue);
-    expect(s.backClosesViewer, isFalse);
+    expect(s.backClosesViewer, isTrue);
     expect(autoTurnPresets, contains(15));
+  });
+
+  test('예전 기본값(바로 닫기)이 저장돼 있어도 업데이트 후엔 한 페이지씩 뒤로', () async {
+    SharedPreferences.setMockInitialValues({'reader.backClosesViewer': true});
+    final s = ReaderSettings.instance;
+    await s.load();
+    expect(s.backClosesViewer, isFalse);
+    // 예전 키는 지우지 않아요 (로컬 데이터 유지)
+    final p = await SharedPreferences.getInstance();
+    expect(p.getBool('reader.backClosesViewer'), isTrue);
   });
 }

@@ -87,86 +87,107 @@ void main() {
     });
   });
 
-  group('상단 바 배치 (ViewerTopBar)', () {
+  group('하단 바 배치 (ViewerBottomBar)', () {
     test('폭이 줄어들 때 줄이는 순서', () {
-      final p1280 = planTopBar(1280), p600 = planTopBar(600);
-      final p440 = planTopBar(440), p360 = planTopBar(360);
+      final p1280 = planBottomBar(1280), p440 = planBottomBar(440);
+      final p360 = planBottomBar(360), p300 = planBottomBar(300);
       expect(
           p1280.returnText && !p1280.compact && !p1280.refreshInMenu, isTrue);
       // 1) 이름 글자부터 숨김
-      expect(p600.returnText, isFalse);
-      expect(p600.compact, isFalse);
+      expect(p440.returnText, isFalse);
+      expect(p440.compact, isFalse);
       // 2) 그다음 촘촘하게
-      expect(p440.compact, isTrue);
-      expect(p440.refreshInMenu, isFalse);
-      // 3) 마지막에 새로고침을 메뉴로, 주소 줄 숨김
-      expect(p360.refreshInMenu, isTrue);
-      expect(p360.showHost, isFalse);
+      expect(p360.compact, isTrue);
+      expect(p360.refreshInMenu, isFalse);
+      // 3) 마지막에 새로고침을 메뉴로
+      expect(p300.refreshInMenu, isTrue);
     });
 
     Future<void> pumpBar(WidgetTester t, double width,
-        {String title = '아주 긴 웹툰 회차 제목 - 1234화 특별편 (작가의 말 포함) 정말 길다',
-        bool toList = false}) async {
+        {bool toList = false, double bottomInset = 0}) async {
       t.view.physicalSize = Size(width, 800);
       t.view.devicePixelRatio = 1;
+      t.view.padding = FakeViewPadding(top: 24, bottom: bottomInset);
+      t.view.viewPadding = FakeViewPadding(top: 24, bottom: bottomInset);
       addTearDown(t.view.reset);
       await t.pumpWidget(MaterialApp(
         home: Scaffold(
-          appBar: AppBar(
-            automaticallyImplyLeading: false,
-            titleSpacing: 0,
-            title: ViewerTopBar(
-              navCurrent: 12,
-              navTotal: 128,
-              title: title,
-              host: 'comic.example.com',
-              canBack: true,
-              canForward: true,
-              onBack: () {},
-              onForward: () {},
-              returnLabel: '서비스 목록',
-              returnToList: toList,
-              onReturn: () {},
-              onRefresh: () {},
-              bookmarked: false,
-              onBookmark: () {},
-              menu: (inMenu) => PopupMenuButton<String>(
-                key: ValueKey('menu-$inMenu'),
-                itemBuilder: (_) => const [],
-              ),
+          body: const SizedBox.expand(key: ValueKey('page')),
+          bottomNavigationBar: ViewerBottomBar(
+            navCurrent: 12,
+            navTotal: 128,
+            canBack: true,
+            canForward: true,
+            onBack: () {},
+            onForward: () {},
+            returnLabel: '서비스 목록',
+            returnToList: toList,
+            onReturn: () {},
+            onRefresh: () {},
+            bookmarked: false,
+            onBookmark: () {},
+            menu: (inMenu) => PopupMenuButton<String>(
+              key: ValueKey('menu-$inMenu'),
+              itemBuilder: (_) => const [],
             ),
           ),
         ),
       ));
     }
 
-    for (final w in [320.0, 360.0, 400.0, 600.0, 800.0, 1024.0, 1280.0]) {
-      testWidgets('폭 ${w.toInt()}: 넘침 없음 · 배지와 버튼이 겹치지 않음', (t) async {
+    for (final w in [
+      300.0,
+      320.0,
+      360.0,
+      400.0,
+      600.0,
+      800.0,
+      1024.0,
+      1280.0
+    ]) {
+      testWidgets('폭 ${w.toInt()}: 넘침 없음 · 버튼끼리 겹치지 않음', (t) async {
         await pumpBar(t, w);
         expect(t.takeException(), isNull);
-        final badge = t.getRect(find.byType(NavPositionBadge));
-        final title = t.getRect(find.byKey(const ValueKey('top-bar-title')));
-        final actions =
-            t.getRect(find.byKey(const ValueKey('top-bar-actions')));
-        expect(badge.right, lessThanOrEqualTo(title.left));
-        expect(title.right, lessThanOrEqualTo(actions.left));
-        expect(actions.right, lessThanOrEqualTo(w));
-        // 버튼 터치 영역: 넓으면 48, 좁으면 40 이상
-        final min = planTopBar(w).compact ? 40.0 : 48.0;
-        for (final e in find
-            .descendant(
-                of: find.byKey(const ValueKey('top-bar-actions')),
-                matching: find.byType(IconButton))
-            .evaluate()) {
-          final r = t.getRect(find.byWidget(e.widget));
-          expect(r.height, greaterThanOrEqualTo(min - 0.5));
+        final row = find.byKey(const ValueKey('bottom-bar-actions'));
+        // 줄의 칸들(배지 · 버튼 · 돌아가기 · 메뉴) 각각의 자리
+        final rects = [
+          for (final child in t.widget<Row>(row).children)
+            t.getRect(find.byWidget(child)),
+        ]..sort((a, b) => a.left.compareTo(b.left));
+        for (var i = 1; i < rects.length; i++) {
+          expect(rects[i - 1].right, lessThanOrEqualTo(rects[i].left + 0.5));
         }
-        // 제목은 말줄임
-        final text = t.widget<Text>(find.textContaining('아주 긴 웹툰'));
-        expect(text.overflow, TextOverflow.ellipsis);
-        // 새로고침은 좁을 때만 메뉴로
+        expect(rects.first.left, greaterThanOrEqualTo(0));
+        expect(rects.last.right, lessThanOrEqualTo(w));
+        // 버튼 터치 영역: 넓으면 48, 좁으면 40 이상
+        final min = planBottomBar(w).compact ? 40.0 : 48.0;
+        for (final e in find
+            .descendant(of: row, matching: find.byType(IconButton))
+            .evaluate()) {
+          expect(t.getRect(find.byWidget(e.widget)).height,
+              greaterThanOrEqualTo(min - 0.5));
+        }
         expect(find.byTooltip('새로고침'),
-            planTopBar(w).refreshInMenu ? findsNothing : findsOneWidget);
+            planBottomBar(w).refreshInMenu ? findsNothing : findsOneWidget);
+      });
+    }
+
+    for (final inset in [0.0, 24.0, 48.0]) {
+      testWidgets('아래 인셋 ${inset.toInt()}: 버튼이 내비게이션 바 위에, 잘리지 않음', (t) async {
+        await pumpBar(t, 400, bottomInset: inset);
+        final bar = t.getRect(find.byKey(const ValueKey('viewer-bottom-bar')));
+        final row = t.getRect(find.byKey(const ValueKey('bottom-bar-actions')));
+        expect(bar.bottom, 800); // 바 배경은 화면 끝까지
+        expect(row.bottom, closeTo(800 - inset, 0.01)); // 버튼 줄은 인셋 위
+        expect(row.height, ViewerBottomBar.height);
+        for (final e in find.byType(IconButton).evaluate()) {
+          final r = t.getRect(find.byWidget(e.widget));
+          expect(r.bottom, lessThanOrEqualTo(800 - inset + 0.01));
+          expect(r.top, greaterThanOrEqualTo(row.top - 0.01));
+        }
+        // 본문은 바 위에서 끝남
+        expect(t.getRect(find.byKey(const ValueKey('page'))).bottom,
+            lessThanOrEqualTo(bar.top + 0.01));
       });
     }
 
@@ -174,16 +195,16 @@ void main() {
       await pumpBar(t, 1280);
       final icons = t
           .widgetList<IconButton>(find.descendant(
-              of: find.byKey(const ValueKey('top-bar-actions')),
+              of: find.byKey(const ValueKey('bottom-bar-actions')),
               matching: find.byType(IconButton)))
           .toList();
       expect(icons, isNotEmpty);
       for (final b in icons) {
-        expect(b.iconSize, ViewerTopBar.iconSize);
+        expect(b.iconSize, ViewerBottomBar.iconSize);
       }
       final exit =
           t.widget<Icon>(find.byIcon(Icons.arrow_circle_left_outlined));
-      expect(exit.size, ViewerTopBar.iconSize);
+      expect(exit.size, ViewerBottomBar.iconSize);
       expect(find.text('서비스 목록'), findsOneWidget); // 넓은 화면은 이름까지
 
       await pumpBar(t, 1280, toList: true);
