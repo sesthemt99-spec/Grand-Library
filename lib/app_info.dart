@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.17.0';
-const int appBuild = 34;
+const String appVersion = '1.17.1';
+const int appBuild = 35;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.17.1', '고정 서명 키로 덮어쓰기 업그레이드', [
+    'APK를 매번 바뀌던 임시(debug) 키 대신 고정 키로 서명해, 새 버전을 기존 설치본 위에 바로 덮어써 설치할 수 있어요 (서재 · 북마크 · 설정 그대로)',
+    '고정 키로 처음 바꿀 때만 한 번 지우고 다시 설치 — 그 전에 설정 > 백업 · 복원에서 서재 · 북마크를 내보내 두세요',
+    '빌드마다 서명 인증서 지문을 확인 · 키가 다르면 빌드를 막을 수 있어요 (README 참고)',
+  ]),
   PatchNote('1.17.0', '웹 뷰어 하단 바 자동 숨김', [
     '아래로 스크롤하면 하단 바가 스르륵 숨어 세로 화면을 넓게 · 위로 스크롤하거나 화면을 탭하면 다시 나타나요 (설정 없이 기본)',
     '숨을 땐 웹뷰를 먼저 넓히고, 나타날 땐 바가 올라온 뒤 줄여서 빈 틈이나 내용 튐이 없어요 · 안쪽 스크롤 상자를 쓰는 웹툰 사이트 · PC판 페이지도 같은 거리로',

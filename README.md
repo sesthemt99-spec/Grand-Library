@@ -5,7 +5,7 @@
 네이버웹툰 · 카카오웹툰 · 레진코믹스 · MANGA MILLION 등 정식 웹툰/만화 서비스를
 **하나의 앱**에서 보는 뷰어입니다. Flutter 하나의 코드로 **안드로이드 폰·태블릿, 아이폰·아이패드, Windows, macOS**에서 돌아갑니다.
 
-[![Build APK](https://github.com/sesthemt99-spec/claude.ai/actions/workflows/build-apk.yml/badge.svg)](https://github.com/sesthemt99-spec/claude.ai/actions/workflows/build-apk.yml)
+[![Build APK](https://github.com/sesthemt99-spec/Grand-Library/actions/workflows/build-apk.yml/badge.svg)](https://github.com/sesthemt99-spec/Grand-Library/actions/workflows/build-apk.yml)
 
 ## 📲 APK 받기 (안드로이드)
 
@@ -13,7 +13,7 @@
 
 1. 위 **Build APK** 배지를 누르거나 저장소의 **Actions** 탭으로 들어가요.
 2. 목록 맨 위에 초록색 ✓ 표시가 있는 빌드를 눌러요.
-3. 페이지 아래쪽 **Artifacts**에서 **toonhub-apk**를 눌러 받아요. GitHub에 로그인해야 받을 수 있어요.
+3. 페이지 아래쪽 **Artifacts**에서 **grand-library-apk**를 눌러 받아요. (`grand-library-apk-debugkey`라고 나오면 서명 키가 설정되지 않은 빌드라 덮어쓰기가 안 돼요 — 아래 '덮어쓰기 업그레이드용 서명 키' 참고) GitHub에 로그인해야 받을 수 있어요.
 4. 받은 zip 파일을 풀면 `app-release.apk`가 나와요.
 
 > 빌드 결과물은 GitHub에 90일 동안 보관돼요. 기간이 지나서 목록에 없으면 Actions 탭 > **Build APK** > **Run workflow**를 눌러 새로 만들면 돼요.
@@ -25,14 +25,63 @@
 3. **"출처를 알 수 없는 앱"** 경고가 뜨면 **설정**을 누르고, 파일을 연 앱(내 파일, Chrome 등)의 **이 출처 허용**을 켜요.
 4. 뒤로 돌아와서 **설치**를 눌러요.
 
-- **업데이트:** 새 APK를 똑같이 설치하면 기존 앱 위에 덮어써지고, 로그인 정보와 기록은 그대로 남아요.
+- **업데이트:** 고정 서명 키로 만든 새 APK를 똑같이 설치하면 기존 앱 위에 덮어써지고, 로그인 정보와 기록은 그대로 남아요.
 - **Play 프로텍트 경고:** "알 수 없는 앱" 경고가 나오면 **세부정보 > 무시하고 설치**를 누르면 돼요. 직접 빌드한 앱이라 Play 스토어에 등록되어 있지 않아서 뜨는 경고예요.
-- **"앱이 설치되지 않았습니다"라고 나올 때:** 다른 곳에서 빌드한 APK와 서명이 달라서 생기는 문제예요. 기존 앱을 지운 뒤 다시 설치하면 돼요. 이때 로그인 정보와 기록은 초기화돼요.
+- **"앱이 설치되지 않았습니다"라고 나올 때:** 설치된 앱과 새 APK의 서명이 달라서 생기는 문제예요. 고정 키를 처음 설정한 뒤 **딱 한 번만** 기존 앱을 지우고 다시 설치하면, 그다음부터는 덮어쓰기가 돼요. 지우면 로그인 정보와 기록이 초기화되니 먼저 **설정 > 백업 · 복원 > 서재 · 북마크 백업 내보내기**로 백업해 두세요.
 - 안드로이드 **7.0 이상**에서 돌아가요.
+
+## 🔑 덮어쓰기 업그레이드용 서명 키 (GitHub Secrets) — v1.17.1
+
+**왜 필요했나:** CI가 매번 `flutter create`로 android 폴더를 새로 만들고 release APK를 **debug 키**로 서명했어요. debug 키는 GitHub Actions 실행마다 새로 만들어져서 빌드마다 서명이 달랐고, 그래서 덮어쓰기 설치가 막혀 매번 지우고 다시 설치해야 했어요.
+
+**지금:** `tool/android_signing.py`가 생성된 `android/app/build.gradle.kts`에 release 서명 설정을 넣고, 워크플로가 GitHub Secrets의 **고정 키스토어**로 서명해요. 키 · 비밀번호는 저장소에 커밋하지 않고, 실행 중 임시 폴더에만 만들었다가 끝나면 지워요 (`*.jks` · `*.keystore` · `key.properties`는 `.gitignore`).
+
+### 1. 키스토어 만들기 (한 번만, 내 PC에서)
+
+```bash
+keytool -genkeypair -v -keystore grand-library-release.jks \
+  -alias grandlibrary -keyalg RSA -keysize 4096 -validity 36500 \
+  -dname "CN=Grand Library"
+# 비밀번호는 영문 · 숫자 · 기호(ASCII)로. 이 파일과 비밀번호를 잃어버리면 같은 키로 다시 서명할 수 없어요 → 안전한 곳에 백업!
+
+base64 -w0 grand-library-release.jks > keystore.b64      # macOS: base64 -i grand-library-release.jks -o keystore.b64
+```
+
+### 2. GitHub Secrets 넣기
+
+저장소 **Settings > Secrets and variables > Actions > New repository secret**
+
+| 이름 | 값 |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | `keystore.b64` 파일 내용 전체 (한 줄) |
+| `ANDROID_KEYSTORE_PASSWORD` | 키스토어 비밀번호 |
+| `ANDROID_KEY_ALIAS` | `grandlibrary` (만들 때 쓴 alias) |
+| `ANDROID_KEY_PASSWORD` | 키 비밀번호 (keytool 기본은 키스토어 비밀번호와 같음 · 비워 두면 같다고 봐요) |
+
+또는 `gh` CLI로:
+
+```bash
+gh secret set ANDROID_KEYSTORE_BASE64 -R sesthemt99-spec/Grand-Library < keystore.b64
+gh secret set ANDROID_KEYSTORE_PASSWORD -R sesthemt99-spec/Grand-Library
+gh secret set ANDROID_KEY_ALIAS -R sesthemt99-spec/Grand-Library -b grandlibrary
+gh secret set ANDROID_KEY_PASSWORD -R sesthemt99-spec/Grand-Library
+```
+
+`keystore.b64`는 다 넣은 뒤 지워 주세요.
+
+### 3. 확인 (선택)
+
+- 빌드 요약(Actions 실행 페이지)의 **APK 서명** 칸에 인증서 SHA-256이 나와요. 빌드마다 같으면 덮어쓰기가 돼요.
+- 그 값을 **Settings > Secrets and variables > Actions > Variables**에 `ANDROID_CERT_SHA256`으로 넣어 두면, 다른 키로 서명된 빌드는 실패로 막아요.
+- Secrets가 없으면 빌드는 계속되지만 경고와 함께 `grand-library-apk-debugkey`로 올라가요 (덮어쓰기 안 됨).
+
+### 4. 처음 한 번만
+
+지금 폰에 깔린 앱은 예전 임시 키로 서명돼 있어서, 고정 키 APK로 **처음 바꿀 때만** 지우고 다시 설치해야 해요. 먼저 설정 > 백업 · 복원 > **서재 · 북마크 백업 내보내기** → 새로 설치 → **가져오기**. 그다음부터는 계속 덮어쓰기로 업데이트돼요.
 
 ## 사용 팁
 - **이어보기:** 서비스 카드의 ▶ 이어보기를 누르면 마지막으로 본 페이지가 열려요.
-- **PC 버전 보기:** 태블릿은 기본으로 PC 화면이에요. 오른쪽 위 ⋮ 메뉴에서 서비스별로 PC와 모바일 화면을 바꿀 수 있어요.
+- **PC 버전 보기:** 태블릿은 기본으로 PC 화면이에요. 하단 바의 ⋮ 메뉴에서 서비스별로 PC와 모바일 화면을 바꿀 수 있어요.
 - **전체화면:** ⋮ 메뉴 > 전체화면으로 보기를 누르면 돼요. 오른쪽 아래 버튼이나 뒤로가기로 해제해요.
 - **책갈피:** 보는 중에 ☆를 누르면 책갈피 탭에 저장돼요.
 

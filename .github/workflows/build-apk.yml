@@ -40,6 +40,59 @@ jobs:
           test -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
           test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
 
+      # 고정 키로 서명해야 새 APK를 기존 설치본 위에 덮어쓰기(업그레이드)할 수 있어요.
+      # 예전엔 실행마다 새로 만들어지는 debug 키로 서명돼서 '패키지가 충돌' → 삭제 후 재설치가 필요했어요.
+      # 키 · 비밀번호는 GitHub Secrets 에서만 읽고, 실행 중 임시 폴더에만 둬요 (저장소에 커밋 안 함).
+      - name: Release signing (fixed keystore from GitHub Secrets)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          python3 tool/android_signing.py android
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::warning title=서명 키 없음::GitHub Secrets(ANDROID_KEYSTORE_BASE64 등)가 없어 임시 debug 키로 서명해요. 이 APK는 기존 설치본 위에 덮어쓰기가 안 돼요. README의 '덮어쓰기 업그레이드용 서명 키' 참고."
+            echo "GL_SIGNING=debug" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          for v in ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS; do
+            if [ -z "${!v}" ]; then echo "::error::Secret $v 가 비어 있어요"; exit 1; fi
+          done
+          ks="$RUNNER_TEMP/grand-library-release.jks"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ks"
+          # 키 비밀번호를 따로 안 넣었으면 키스토어 비밀번호와 같다고 봐요 (keytool 기본)
+          kp="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          # 비밀번호가 맞는지 미리 확인 (틀리면 여기서 멈춤)
+          keytool -list -keystore "$ks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > /dev/null
+          umask 077
+          # Java properties 형식으로 안전하게 (비밀번호의 \ · = · : · # 등 특수문자 이스케이프)
+          GL_KS="$ks" GL_KP="$kp" python3 - <<'PY'
+          import os
+          def esc(v):
+              out = []
+              for i, ch in enumerate(v):
+                  if ch in '\\=:#!':
+                      out.append('\\' + ch)
+                  elif ch == ' ' and i == 0:
+                      out.append('\\ ')
+                  elif ord(ch) > 0x7e:
+                      out.append('\\u%04x' % ord(ch))
+                  else:
+                      out.append(ch)
+              return ''.join(out)
+          vals = {
+              'storeFile': os.environ['GL_KS'],
+              'storePassword': os.environ['ANDROID_KEYSTORE_PASSWORD'],
+              'keyAlias': os.environ['ANDROID_KEY_ALIAS'],
+              'keyPassword': os.environ['GL_KP'],
+          }
+          with open('android/key.properties', 'w', encoding='ascii') as f:
+              for k, v in vals.items():
+                  f.write(k + '=' + esc(v) + '\n')
+          PY
+          echo "GL_SIGNING=release" >> "$GITHUB_ENV"
+
       - run: flutter pub get
 
       - name: Patch flutter_inappwebview_android for new Android Gradle Plugin
@@ -50,7 +103,35 @@ jobs:
 
       - run: flutter build apk --release
 
+      # 서명 인증서 지문을 요약에 남겨요. 빌드마다 같으면 덮어쓰기 업그레이드가 돼요.
+      # (선택) 저장소 Variables 에 ANDROID_CERT_SHA256 을 넣어 두면 다른 키로 서명됐을 때 실패시켜요.
+      - name: Verify APK signature
+        env:
+          EXPECTED_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          out=$("$signer" verify --print-certs "$apk")
+          sha=$(echo "$out" | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
+          echo "서명 인증서 SHA-256: $sha ($GL_SIGNING)"
+          {
+            echo "### APK 서명"
+            echo "- 키: \`$GL_SIGNING\`"
+            echo "- 인증서 SHA-256: \`$sha\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$EXPECTED_SHA256" ]; then
+            want=$(echo "$EXPECTED_SHA256" | tr -d ': ' | tr 'A-F' 'a-f')
+            if [ "$sha" != "$want" ]; then
+              echo "::error::서명 인증서가 예상($want)과 달라요 → 덮어쓰기 설치가 안 돼요"; exit 1
+            fi
+          fi
+
+      - name: Remove signing files
+        if: always()
+        run: rm -f android/key.properties "$RUNNER_TEMP/grand-library-release.jks"
+
       - uses: actions/upload-artifact@v7
         with:
-          name: grand-library-apk
+          # 고정 키가 아니면(debug) 이름에 표시해 덮어쓰기 안 되는 APK임을 알 수 있게
+          name: ${{ env.GL_SIGNING == 'debug' && 'grand-library-apk-debugkey' || 'grand-library-apk' }}
           path: build/app/outputs/flutter-apk/app-release.apk
