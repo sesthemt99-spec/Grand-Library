@@ -18,6 +18,26 @@
 
 > 빌드 결과물은 GitHub에 90일 동안 보관돼요. 기간이 지나서 목록에 없으면 Actions 탭 > **Build APK** > **Run workflow**를 눌러 새로 만들면 돼요.
 
+### GitHub Release 에서 받기 (v1.17.2~)
+
+버전 태그(`v1.17.2` 등)를 올리면 고정 키로 서명된 APK가 저장소의 **Releases**에 `grand-library-v버전.apk`로 자동으로 올라가요. 로그인 없이 받을 수 있고 zip을 풀 필요도 없어요.
+
+**새 버전 내보내기 (관리자)**
+
+1. `pubspec.yaml`의 `version`과 `lib/app_info.dart`의 `appVersion`·`appBuild`를 올리고, `patchNotes` 맨 위에 패치노트를 추가해요. 이 패치노트가 Release 본문의 '변경 요약'이 돼요.
+2. PR을 `main`에 머지해요.
+3. `main`에서 태그를 붙여 올려요:
+   ```bash
+   git checkout main && git pull
+   git tag -a v1.17.2 -m "Grand Library v1.17.2"
+   git push origin v1.17.2
+   ```
+4. Actions의 **Build APK**가 끝나면 **Releases**에 `Grand Library v1.17.2 — (패치노트 제목)`이 생기고, APK와 `.sha256` 파일이 첨부돼요. 같은 태그의 Release가 이미 있으면 파일을 바꿔 끼우고 제목·본문을 새로 맞춰요.
+
+- 태그 없이 올리려면 Actions > **Build APK** > **Run workflow**에서 **GitHub Release 에도 APK 올리기**를 켜요. 태그를 비워 두면 `v` + pubspec 버전을 쓰고, 그 태그가 없으면 이 커밋에 새로 만들어요.
+- 태그 버전이 앱 버전과 다르거나 서명 키(Secrets)가 없으면 Release에 올리지 않고 실패해요. 잘못된 APK가 배포되지 않게 하려는 거예요.
+- 브랜치 푸시 때는 예전처럼 Actions의 Artifacts에만 올라가요.
+
 ## 📥 태블릿·폰에 설치하기
 
 1. `app-release.apk`를 태블릿이나 폰으로 옮겨요. 기기에서 직접 받아도 되고, 카카오톡 나에게 보내기나 클라우드, USB로 옮겨도 돼요.
