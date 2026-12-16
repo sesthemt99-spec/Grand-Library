@@ -21,3 +21,10 @@ pubspec.lock
 .vscode/
 *.iml
 .DS_Store
+
+# 서명 키 · 비밀번호 (절대 커밋 금지 — GitHub Secrets 로만)
+*.jks
+*.keystore
+key.properties
+*.keystore.base64
+*.jks.base64
