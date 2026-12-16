@@ -68,6 +68,7 @@ android {
     final out = f.readAsStringSync();
     expect('Grand Library release signing'.allMatches(out).length, 1);
     expect(out, contains('rootProject.file("key.properties")'));
+    expect(out, startsWith('import java.io.FileInputStream'));
     expect(
         out,
         contains('signingConfig = signingConfigs.findByName("release") '
