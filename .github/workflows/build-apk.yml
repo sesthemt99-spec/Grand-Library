@@ -6,6 +6,10 @@ on:
   push:
     branches: ['**']
     tags: ['v*']
+  # main 에 PR 이 병합될 때: 제목 · 커밋 메시지에 [release] 가 있으면 패치 버전 +1 → 태그 → 빌드 → Release
+  pull_request:
+    types: [closed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       release:
@@ -16,20 +20,116 @@ on:
         description: 'Release 태그 (비우면 v + pubspec 버전, 예: v1.17.2). 없는 태그면 이 커밋에 새로 만들어요'
         type: string
         default: ''
+      bump_patch:
+        description: '패치 버전 자동 +1 → 새 vX.Y.Z 태그를 main 에 만들고 Release 발행 (release · tag 입력은 무시)'
+        type: boolean
+        default: false
 
 # Release 만들기 · APK 첨부에 필요 (그 밖엔 읽기만)
 permissions:
   contents: write
 
 jobs:
-  build:
+  # ---------- 자동 버전 태그 (PR 병합 [release] · 수동 bump_patch) ----------
+  # 무한 루프 방지: 여기서 GITHUB_TOKEN 으로 푸시한 커밋 · 태그는 GitHub 규칙상 워크플로를
+  # 다시 실행시키지 않아요. 그래서 빌드 · Release 는 아래 build 잡이 같은 실행 안에서
+  # 새 태그를 체크아웃해 이어서 해요. (PAT 를 쓰지 않으니 재실행 → 재태그 고리가 생기지 않음)
+  auto-tag:
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true) ||
+      (github.event_name == 'workflow_dispatch' && inputs.bump_patch)
     runs-on: ubuntu-latest
-    env:
-      # 태그 푸시이거나, 수동 실행에서 'release' 를 켰을 때만 Release 에 올려요
-      GL_RELEASE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.release) }}
+    # 병합이 연달아 와도 버전이 겹치지 않게 한 번에 하나씩
+    concurrency:
+      group: auto-release-tag
+      cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: main
+          fetch-depth: 0
+
+      - name: '[release] 표시 확인'
+        id: want
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "title=수동 릴리스" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          msg=""
+          if [ -n "$MERGE_SHA" ]; then msg=$(git log -1 --format=%B "$MERGE_SHA" 2>/dev/null || true); fi
+          # 대소문자 구분 없이 [release] (PR 제목 또는 병합 커밋 메시지)
+          if printf '%s\n%s' "$PR_TITLE" "$msg" | grep -qi '\[release\]'; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "PR 제목 · 커밋 메시지에 [release] 가 없어 자동 릴리스를 건너뛰어요."
+          fi
+          {
+            echo "title<<GL_EOF"
+            echo "$PR_TITLE"
+            echo "GL_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 다음 버전 정하고 main 에 커밋 · 태그 푸시
+        id: tag
+        if: steps.want.outputs.release == 'true'
+        env:
+          TITLE: ${{ steps.want.outputs.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch -q origin main --tags
+            git reset -q --hard origin/main
+            eval "$(python3 tool/auto_release.py next)"
+            prev=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+            items=()
+            if [ -n "$PR_NUMBER" ]; then items+=(--item "PR #$PR_NUMBER: $TITLE"); fi
+            while IFS= read -r c; do
+              [ -n "$c" ] && items+=(--item "$c")
+            done < <(git log --no-merges --format=%s -n 5 ${prev:+$prev..HEAD} | grep -viE '^chore\(release\)' || true)
+            python3 tool/auto_release.py apply --version "$version" --build "$build" \
+              --title "${TITLE:-자동 릴리스}" "${items[@]}"
+            git add pubspec.yaml lib/app_info.dart
+            git commit -q -m "chore(release): $tag" -m "자동 버전 올림 (build $build)${PR_NUMBER:+ · PR #$PR_NUMBER}"
+            git tag -a "$tag" -m "Grand Library $tag"
+            # 커밋과 태그를 함께 (main 이 그새 움직였으면 다시)
+            if git push --atomic origin HEAD:refs/heads/main "refs/tags/$tag"; then
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              echo "### 자동 태그: $tag (build $build)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            git tag -d "$tag"
+            sleep 5
+          done
+          echo "::error::main 에 버전 커밋 · 태그를 푸시하지 못했어요 (브랜치 보호 규칙이 Actions 푸시를 막는지 확인)"
+          exit 1
+
+  build:
+    needs: auto-tag
+    # 브랜치 · 태그 푸시 · 수동 실행은 예전처럼, PR 병합은 자동 태그가 만들어졌을 때만
+    if: >-
+      always() && needs.auto-tag.result != 'failure' &&
+      (github.event_name != 'pull_request' || needs.auto-tag.outputs.tag != '')
+    runs-on: ubuntu-latest
+    env:
+      # 방금 만든 자동 태그 (없으면 빈 값)
+      GL_AUTO_TAG: ${{ needs.auto-tag.outputs.tag }}
+      # 태그 푸시 · 자동 태그 · 수동 실행에서 'release' 를 켰을 때만 Release 에 올려요
+      GL_RELEASE: ${{ needs.auto-tag.outputs.tag != '' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.release) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # 자동 태그면 그 태그(버전 올린 커밋)를 빌드
+          ref: ${{ needs.auto-tag.outputs.tag }}
           # Release 본문에 '지난 태그 이후 커밋'을 넣으려고 기록 · 태그 전체를 받아요
           fetch-depth: 0
 
@@ -170,7 +270,9 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+          if [ -n "$GL_AUTO_TAG" ]; then
+            tag="$GL_AUTO_TAG"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
             tag="$GITHUB_REF_NAME"
           elif [ -n "$INPUT_TAG" ]; then
             tag="$INPUT_TAG"
@@ -184,7 +286,7 @@ jobs:
           if [ "$GL_SIGNING" != "release" ]; then
             echo "::error::고정 서명 키(Secrets)가 없어 debug 키로 서명됐어요. Release 에는 올리지 않아요."; exit 1
           fi
-          prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "HEAD^" 2>/dev/null || true)
           echo "GL_TAG=$tag" >> "$GITHUB_ENV"
           echo "GL_PREV_TAG=$prev" >> "$GITHUB_ENV"
           echo "Release 태그: $tag (이전: ${prev:-없음})"
@@ -215,7 +317,7 @@ jobs:
           else
             # 없으면 새로 (수동 실행으로 태그가 없을 땐 이 커밋에 태그를 만들어요)
             gh release create "$GL_TAG" "${files[@]}" --title "$title" \
-              --notes-file "$d/notes.md" --target "$GITHUB_SHA"
+              --notes-file "$d/notes.md" --target "$(git rev-parse HEAD)"
           fi
           url=$(gh release view "$GL_TAG" --json url -q .url)
           echo "### GitHub Release" >> "$GITHUB_STEP_SUMMARY"

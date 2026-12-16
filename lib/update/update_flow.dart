@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app_info.dart';
 import 'apk_installer.dart';
+import 'update_cache.dart';
 import 'update_checker.dart';
 
 enum UpdateChoice { later, skip, download }
@@ -21,11 +22,19 @@ class UpdateFlow {
   static bool Function() autoCheckEnabled = () => ApkInstaller.isAndroid();
 
   static bool _running = false;
+  static _ResumeCleaner? _resumeCleaner;
 
-  /// 앱 시작 후 잠깐 기다렸다가 백그라운드에서 확인 (첫 화면을 막지 않게)
+  /// 앱 시작 시: 남은 업데이트 APK 정리 + (앱으로 돌아올 때마다 정리) +
+  /// 잠깐 기다렸다가 백그라운드에서 새 버전 확인 (첫 화면을 막지 않게)
   static void scheduleStartupCheck(GlobalKey<NavigatorState> nav,
       {Duration delay = const Duration(seconds: 4)}) {
     if (!autoCheckEnabled()) return;
+    // 지난번에 받은 · 설치한 APK 정리 (업데이트가 끝나면 앱이 새로 시작돼요)
+    unawaited(UpdateCache.cleanup());
+    if (_resumeCleaner == null) {
+      _resumeCleaner = _ResumeCleaner();
+      WidgetsBinding.instance.addObserver(_resumeCleaner!);
+    }
     Timer(delay, () {
       final ctx = nav.currentContext;
       if (ctx != null) unawaited(run(ctx, manual: false));
@@ -195,7 +204,7 @@ enum _Phase { downloading, needPermission, ready, failed }
 class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
     with WidgetsBindingObserver {
   _Phase _phase = _Phase.downloading;
-  int _got = 0, _total = 0;
+  DownloadProgress _progress = DownloadProgress.zero;
   File? _file;
   String _error = '';
 
@@ -210,6 +219,9 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.download.cancel();
+    // 창을 닫으면 받은 APK도 정리 (설치 화면은 이미 파일을 읽었거나 닫힌 뒤)
+    final f = _file;
+    if (f != null) UpdateCache.release(f.path, delete: true);
     super.dispose();
   }
 
@@ -224,17 +236,11 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
   Future<void> _start() async {
     setState(() {
       _phase = _Phase.downloading;
-      _got = 0;
-      _total = widget.release.apk?.size ?? 0;
+      _progress = DownloadProgress(0, widget.release.apk?.size ?? 0);
     });
     try {
-      final f = await widget.download.run((got, total) {
-        if (mounted) {
-          setState(() {
-            _got = got;
-            _total = total;
-          });
-        }
+      final f = await widget.download.run((p) {
+        if (mounted) setState(() => _progress = p);
       });
       if (!mounted) return;
       _file = f;
@@ -269,8 +275,6 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
     }
   }
 
-  String _mb(int b) => (b / (1024 * 1024)).toStringAsFixed(1);
-
   @override
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
@@ -279,16 +283,23 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
       _Phase.downloading => (
           Column(mainAxisSize: MainAxisSize.min, children: [
             LinearProgressIndicator(
-                key: const Key('update-progress'),
-                value: _total > 0 ? (_got / _total).clamp(0.0, 1.0) : null),
+                key: const Key('update-progress'), value: _progress.fraction),
             const SizedBox(height: 8),
-            Text(_total > 0
-                ? '${_mb(_got)} / ${_mb(_total)} MB'
-                : '${_mb(_got)} MB'),
+            Row(children: [
+              Text(_progress.percentLabel,
+                  key: const Key('update-percent'), style: tt.titleMedium),
+              const Spacer(),
+              Text(_progress.sizeLabel, key: const Key('update-size')),
+            ]),
           ]),
           [
+            // 취소: 받기를 멈추고 받던 파일을 지워요
             TextButton(
-                onPressed: () => Navigator.pop(context),
+                key: const Key('update-cancel'),
+                onPressed: () {
+                  widget.download.cancel();
+                  Navigator.pop(context);
+                },
                 child: const Text('취소')),
           ]
         ),
@@ -339,5 +350,13 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
       content: SizedBox(width: 400, child: body),
       actions: actions,
     );
+  }
+}
+
+/// 앱으로 돌아올 때마다 남은 업데이트 APK 정리 (사용 중인 파일은 [UpdateCache]가 보호)
+class _ResumeCleaner with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(UpdateCache.cleanup());
   }
 }
