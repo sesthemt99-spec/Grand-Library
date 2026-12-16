@@ -11,6 +11,7 @@ import '../cache_cleaner.dart';
 
 import '../novel/novel_reader_screen.dart';
 import '../novel/novel_settings.dart';
+import '../reader/display_presets.dart';
 import '../reader/library_store.dart';
 import '../reader/page_turn.dart';
 import '../reader/screen_profile.dart';
@@ -25,6 +26,7 @@ import '../web/adblock_store.dart';
 import '../update/update_flow.dart';
 import 'about_screen.dart';
 import 'adblock_rules_sheet.dart';
+import 'display_presets_screen.dart';
 
 /// 모든 설정을 다섯 갈래로 묶은 화면.
 /// ① 읽기 · 뷰어(만화 · 웹툰) ② 소설 리더 ③ 조작 · 입력 ④ 웹 브라우저 · 차단 ⑤ 서재 · 데이터 · 보안.
@@ -268,6 +270,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         [
           _Entry(
               '폴더블 화면별 보기 설정 전면 화면 접힘 펼친 화면 대화면 폴드 1장씩', _profileBar(context)),
+          const _Entry(
+            '화면별 글자 여백 프리셋 커버 화면 펼친 화면 태블릿 세로 가로 폰 가로 글자 크기 자동 적용 초기화',
+            DisplayPresetsTile(),
+          ),
           _Entry(
             '앱 테마 라이트 다크 시스템',
             ListTile(
@@ -903,8 +909,10 @@ class _CacheTileState extends State<_CacheTile> {
 
 Future<void> _exportBackup(BuildContext context, AppStore store) async {
   final messenger = ScaffoldMessenger.of(context);
-  final json = LibraryStore.instance
-      .exportJson(webBookmarks: [for (final b in store.bookmarks) b.toJson()]);
+  final json = LibraryStore.instance.exportJson(
+      webBookmarks: [for (final b in store.bookmarks) b.toJson()],
+      // 화면별 글자 · 여백 프리셋도 함께
+      displayPresets: DisplayPresets.instance.toJson());
   final d = DateTime.now();
   final name = 'grand-library-backup-'
       '${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}.json';
@@ -949,6 +957,7 @@ Future<void> _importBackup(BuildContext context, AppStore store) async {
       text,
       skipMissingFiles: skipMissing,
       onWebBookmarks: (list) => web = store.importBookmarks(list),
+      onDisplayPresets: DisplayPresets.instance.importJson,
     );
     messenger.showSnackBar(SnackBar(
         content: Text('책 $n권${web > 0 ? ', 웹 북마크 $web개' : ''}를 가져왔어요.')));

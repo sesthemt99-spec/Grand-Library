@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.18.1';
-const int appBuild = 39;
+const String appVersion = '1.18.2';
+const int appBuild = 40;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.18.2', '화면 형태별 글자 · 여백 프리셋', [
+    '커버(폰 세로) · 폰 가로 · 펼친 화면 · 태블릿 세로/가로를 자동으로 알아채, 화면마다 알맞은 글자 크기 · 줄 간격 · 좌우/위아래 여백을 소설 리더에 적용해요',
+    '돌리거나 접고 펴면 잠깐 기다렸다가 마지막 화면 기준으로 바로 바뀌고, 그 화면에서 바꾼 글자 크기 · 여백은 그 화면 설정으로 저장돼 다음에도 그대로',
+    '설정 > 소설 리더 > 화면별 글자 · 여백 프리셋에서 지금 화면 확인 · 화면별 조절 · 자동 적용 끄기 · 초기화 · 백업 내보내기/가져오기에도 포함',
+  ]),
   PatchNote('1.18.1', '업데이트 진행률 · 캐시 자동 정리 · 자동 릴리스', [
     '업데이트 받기 창에 진행률 막대와 퍼센트(예: 45%), 받은 용량 / 전체 용량(MB)을 실시간으로 보여 주고, 취소하면 받던 파일을 지워요',
     '앱을 켜거나 다시 돌아올 때 지난번에 받은 · 설치한 업데이트 APK를 자동으로 지워 저장 공간을 정리해요 (받는 중 · 설치 화면에 넘긴 파일은 그대로)',
