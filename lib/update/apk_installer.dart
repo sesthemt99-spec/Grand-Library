@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 
 import '../app_info.dart';
+import 'update_cache.dart';
 import 'update_checker.dart';
 
 /// 받은 APK를 앱 캐시에 두고 Android 패키지 설치 화면을 열어요.
@@ -55,7 +56,9 @@ class ApkInstaller {
 
 class DownloadCancelled implements Exception {}
 
-/// 다운로드 하나 (진행률 · 취소)
+/// 다운로드 하나 (실제 바이트 스트림 진행률 · 취소).
+/// 받는 동안 .part 파일과 받은 .apk 는 [UpdateCache.hold]로 보호돼 정리되지 않아요.
+/// 받은 파일을 다 쓰면 [UpdateCache.release] 해 주세요.
 class ApkDownload {
   final ReleaseAsset apk;
   final ReleaseAsset? sha256Asset;
@@ -65,27 +68,25 @@ class ApkDownload {
   bool _cancelled = false;
   HttpClient? _client;
 
+  bool get cancelled => _cancelled;
+
   void cancel() {
     _cancelled = true;
     _client?.close(force: true);
   }
 
-  /// 받은 파일. [onProgress]: (받은 바이트, 전체 바이트 또는 0)
-  Future<File> run(void Function(int got, int total) onProgress) async {
-    final folder = Directory('$dir/updates');
-    if (folder.existsSync()) {
-      // 예전에 받은 업데이트 파일은 지워요 (캐시 공간)
-      for (final f in folder.listSync()) {
-        try {
-          f.deleteSync(recursive: true);
-        } catch (_) {}
-      }
-    } else {
-      folder.createSync(recursive: true);
-    }
+  /// 받은 파일. [onProgress]: 받을 때마다 (받은 바이트 / 전체 바이트)
+  Future<File> run(void Function(DownloadProgress p) onProgress) async {
+    // 예전에 받은 · 받다 만 업데이트 파일은 지워요 (사용 중인 파일은 빼고)
+    await UpdateCache.cleanup(cacheDir: dir);
+    final folder = Directory('$dir/${UpdateCache.folderName}')
+      ..createSync(recursive: true);
     final safe = apk.name.replaceAll(RegExp(r'[^\w.\-]'), '_');
     final part = File('${folder.path}/$safe.part');
     final out = File('${folder.path}/$safe');
+    UpdateCache.hold(part.path);
+    UpdateCache.hold(out.path);
+    var ok = false;
     final client =
         _client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
@@ -98,12 +99,13 @@ class ApkDownload {
       final total = res.contentLength > 0 ? res.contentLength : apk.size;
       final sink = part.openWrite();
       var got = 0;
+      onProgress(DownloadProgress(0, total));
       try {
         await for (final chunk in res.timeout(const Duration(seconds: 30))) {
           if (_cancelled) throw DownloadCancelled();
           sink.add(chunk);
           got += chunk.length;
-          onProgress(got, total);
+          onProgress(DownloadProgress(got, total));
         }
       } finally {
         await sink.close();
@@ -119,7 +121,9 @@ class ApkDownload {
           throw const FileSystemException('파일 확인값(SHA-256)이 맞지 않아요');
         }
       }
-      return part.renameSync(out.path);
+      final done = part.renameSync(out.path);
+      ok = true;
+      return done;
     } catch (e) {
       if (part.existsSync()) {
         try {
@@ -131,6 +135,9 @@ class ApkDownload {
     } finally {
       client.close(force: true);
       _client = null;
+      UpdateCache.release(part.path);
+      // 실패 · 취소면 받은 파일 자리도 풀어요 (성공한 파일은 쓰는 쪽이 release)
+      if (!ok) UpdateCache.release(out.path, delete: true);
     }
   }
 

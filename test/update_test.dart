@@ -13,6 +13,7 @@ import 'package:toonhub/reader/reader_settings.dart';
 import 'package:toonhub/screens/settings_screen.dart';
 import 'package:toonhub/store.dart';
 import 'package:toonhub/update/apk_installer.dart';
+import 'package:toonhub/update/update_cache.dart';
 import 'package:toonhub/update/update_checker.dart';
 import 'package:toonhub/update/update_flow.dart';
 import 'package:toonhub/web/adblock_store.dart';
@@ -296,6 +297,7 @@ void main() {
     late List<int> apkBytes;
     final calls = <MethodCall>[];
     var canInstall = true;
+    var slowStop = false;
     HttpOverrides? savedOverrides;
 
     setUp(() async {
@@ -304,10 +306,26 @@ void main() {
       HttpOverrides.global = null;
       calls.clear();
       canInstall = true;
+      slowStop = false;
       cache = Directory.systemTemp.createTempSync('gl-upd');
       apkBytes = List.generate(200000, (i) => i % 251);
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      server.listen((req) {
+      server.listen((req) async {
+        if (req.uri.path.endsWith('slow.apk')) {
+          // 조금씩 천천히 보내서 진행 중 화면을 볼 수 있게 (취소 확인용)
+          req.response.contentLength = apkBytes.length;
+          for (var i = 0; i < apkBytes.length; i += 20000) {
+            if (slowStop) break;
+            req.response.add(
+                apkBytes.sublist(i, (i + 20000).clamp(0, apkBytes.length)));
+            await req.response.flush();
+            await Future<void>.delayed(const Duration(milliseconds: 60));
+          }
+          try {
+            await req.response.close();
+          } catch (_) {}
+          return;
+        }
         if (req.uri.path.endsWith('.apk.sha256')) {
           req.response.write(
               '${sha256.convert(apkBytes)}  grand-library-v1.18.0.apk\n');
@@ -333,6 +351,7 @@ void main() {
     });
 
     tearDown(() async {
+      slowStop = true;
       HttpOverrides.global = savedOverrides;
       ApkInstaller.isAndroid = () => Platform.isAndroid;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -418,6 +437,141 @@ void main() {
         await t.tap(find.text('닫기'));
         await t.pumpAndSettle();
       }
+    });
+
+    testWidgets('받는 중 진행률 · % · MB 실시간, 취소하면 멈추고 받던 파일 삭제', (t) async {
+      late BuildContext ctx;
+      await t.pumpWidget(MaterialApp(home: Builder(builder: (c) {
+        ctx = c;
+        return const SizedBox();
+      })));
+      UpdateFlow.startDownload(ctx, rel(file: 'slow.apk'));
+      String pct() => find.byKey(const Key('update-percent')).evaluate().isEmpty
+          ? ''
+          : (t.widget<Text>(find.byKey(const Key('update-percent'))).data ??
+              '');
+      // 중간 값이 보일 때까지
+      await waitFor(t, () {
+        final p = int.tryParse(pct().replaceAll('%', ''));
+        return p != null && p > 0 && p < 100;
+      });
+      final p1 = int.parse(pct().replaceAll('%', ''));
+      expect(p1, inInclusiveRange(1, 99));
+      final bar = t.widget<LinearProgressIndicator>(
+          find.byKey(const Key('update-progress')));
+      expect(bar.value, closeTo(p1 / 100, 0.011));
+      expect(t.widget<Text>(find.byKey(const Key('update-size'))).data,
+          endsWith(' / 0.2 MB'));
+      // 시간이 지나면 더 늘어남 (실시간)
+      await waitFor(t, () {
+        final p = int.tryParse(pct().replaceAll('%', ''));
+        return p != null && p > p1;
+      });
+      expect(int.parse(pct().replaceAll('%', '')), greaterThan(p1));
+      final part = File('${cache.path}/updates/slow.apk.part');
+      expect(part.existsSync(), isTrue);
+      expect(UpdateCache.isHeld(part.path), isTrue); // 받는 중엔 정리 안 됨
+      expect(
+          await t.runAsync(() => UpdateCache.cleanup(cacheDir: cache.path)), 0);
+      await t.tap(find.byKey(const Key('update-cancel')));
+      await waitFor(t, () => !part.existsSync());
+      expect(find.byKey(const Key('update-download-dialog')), findsNothing);
+      expect(part.existsSync(), isFalse);
+      expect(calls.any((c) => c.method == 'install'), isFalse);
+      expect(UpdateCache.isHeld(part.path), isFalse);
+    });
+
+    testWidgets('설치 화면을 연 뒤 창을 닫으면 받은 APK 정리', (t) async {
+      late BuildContext ctx;
+      await t.pumpWidget(MaterialApp(home: Builder(builder: (c) {
+        ctx = c;
+        return const SizedBox();
+      })));
+      UpdateFlow.startDownload(ctx, rel());
+      await waitFor(t, () => calls.any((c) => c.method == 'install'));
+      await t.pump();
+      final apk = File('${cache.path}/updates/grand-library-v1.18.0.apk');
+      expect(apk.existsSync(), isTrue);
+      // 설치 화면에 넘긴 파일은 창이 열려 있는 동안 (다시 열기용) 정리되지 않음
+      expect(
+          await t.runAsync(() => UpdateCache.cleanup(cacheDir: cache.path)), 0);
+      expect(apk.existsSync(), isTrue);
+      await t.tap(find.text('닫기'));
+      await t.pumpAndSettle();
+      expect(apk.existsSync(), isFalse);
+    });
+
+    testWidgets('앱 시작 · 앱으로 돌아올 때 남은 APK 자동 정리', (t) async {
+      final up = Directory('${cache.path}/updates')..createSync();
+      final left = File('${up.path}/grand-library-v1.17.2.apk')
+        ..writeAsStringSync('old');
+      final savedAuto = UpdateFlow.autoCheckEnabled;
+      UpdateFlow.autoCheckEnabled = () => true;
+      UpdateFlow.checker = UpdateChecker(
+          get: (_) async => throw const SocketException('offline'));
+      addTearDown(() {
+        UpdateFlow.autoCheckEnabled = savedAuto;
+        UpdateFlow.checker = UpdateChecker.instance;
+      });
+      final nav = GlobalKey<NavigatorState>();
+      await t
+          .pumpWidget(MaterialApp(navigatorKey: nav, home: const SizedBox()));
+      UpdateFlow.scheduleStartupCheck(nav, delay: Duration.zero);
+      await waitFor(t, () => !left.existsSync());
+      expect(left.existsSync(), isFalse);
+      // 설치 화면에서 돌아왔을 때 (다음 실행 전) 남은 파일도
+      final again = File('${up.path}/grand-library-v1.18.0.apk')
+        ..writeAsStringSync('installed');
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await waitFor(t, () => !again.existsSync());
+      expect(again.existsSync(), isFalse);
+      await t.pump(const Duration(seconds: 1)); // 시작 확인 타이머 정리
+    });
+  });
+
+  group('진행률 · 캐시 정리', () {
+    test('진행률: 0.0~1.0 · % · MB (전체 크기를 모르면 흐르는 막대)', () {
+      const half = DownloadProgress(5 * 1024 * 1024, 10 * 1024 * 1024);
+      expect(half.fraction, 0.5);
+      expect(half.percent, 50);
+      expect(half.percentLabel, '50%');
+      expect(half.sizeLabel, '5.0 / 10.0 MB');
+      // 다 받기 전엔 100%가 되지 않음
+      expect(const DownloadProgress(9999, 10000).percent, 99);
+      expect(const DownloadProgress(10000, 10000).percent, 100);
+      expect(const DownloadProgress(0, 10000).percentLabel, '0%');
+      const unknown = DownloadProgress(3 * 1024 * 1024, 0);
+      expect(unknown.fraction, isNull);
+      expect(unknown.percentLabel, '');
+      expect(unknown.sizeLabel, '3.0 MB');
+      expect(const DownloadProgress(20, 10).fraction, 1.0);
+    });
+
+    test('정리: 남은 .apk · .part · .sha256 만 지우고 사용 중 파일 · 다른 캐시는 그대로', () async {
+      final dir = Directory.systemTemp.createTempSync('gl-cache');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final up = Directory('${dir.path}/updates')..createSync();
+      File f(String n) => File('${up.path}/$n')..writeAsStringSync('x');
+      final old = f('grand-library-v1.17.2.apk');
+      final installed = f('grand-library-v1.18.0.apk');
+      final sha = f('grand-library-v1.18.0.apk.sha256');
+      final stale = f('grand-library-v1.18.1.apk.part');
+      final active = f('grand-library-v1.18.2.apk.part');
+      final other = f('notes.txt');
+      final outside = File('${dir.path}/webview.cache')..writeAsStringSync('x');
+      UpdateCache.hold(active.path); // 받는 중
+      addTearDown(() => UpdateCache.release(active.path));
+      expect(await UpdateCache.cleanup(cacheDir: dir.path), 4);
+      expect(old.existsSync() || installed.existsSync() || sha.existsSync(),
+          isFalse);
+      expect(stale.existsSync(), isFalse);
+      expect(active.existsSync(), isTrue);
+      expect(other.existsSync(), isTrue);
+      expect(outside.existsSync(), isTrue);
+      // 폴더가 없거나 안드로이드가 아니면 조용히 0
+      expect(await UpdateCache.cleanup(cacheDir: '${dir.path}/none'), 0);
+      expect(await UpdateCache.cleanup(), 0);
     });
   });
 
