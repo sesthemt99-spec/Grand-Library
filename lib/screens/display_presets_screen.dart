@@ -13,6 +13,7 @@ IconData displayProfileIcon(DisplayProfile p) => switch (p) {
 String presetSummary(TypographyPreset p) =>
     '${p.fontSize.round()}pt · 줄 간격 ${p.lineHeight.toStringAsFixed(2)} · '
     '좌우 ${p.horizontalMargin.round()} · 위아래 ${p.verticalMargin.round()}'
+    '${p.filters ? ' · 어둡게 ${(p.dimming * 100).round()}% · 색온도 ${(p.warmth * 100).round()}%' : ''}'
     '${p.autoApply ? '' : ' · 자동 적용 끔'}';
 
 /// 설정 > 소설 리더 > 화면별 글자 · 여백 (요약 한 줄, 누르면 자세히)
@@ -224,6 +225,23 @@ class _PresetCard extends StatelessWidget {
                 56,
                 (v) => set((p) => p.copyWith(verticalMargin: v)),
                 'vmargin'),
+            // 화면별 밝기 · 블루라이트(색온도) 필터
+            SwitchListTile(
+              key: Key('display-filters-${profile.name}'),
+              contentPadding: const EdgeInsets.only(left: 4, right: 4),
+              dense: true,
+              title: const Text('밝기 · 색온도도 이 화면 값으로'),
+              subtitle: const Text('켜면 이 화면이 될 때 어둡게 · 블루라이트 필터를 바꾸고, '
+                  '이 화면에서 바꾼 필터도 여기에 저장돼요'),
+              value: pr.filters,
+              onChanged: (v) => dp.setFilters(profile, v),
+            ),
+            if (pr.filters) ...[
+              slider('어둡게', '${(pr.dimming * 100).round()}%', pr.dimming, 0,
+                  0.6, 12, (v) => set((p) => p.copyWith(dimming: v)), 'dim'),
+              slider('색온도', '${(pr.warmth * 100).round()}%', pr.warmth, 0, 1,
+                  20, (v) => set((p) => p.copyWith(warmth: v)), 'warm'),
+            ],
             // 미리보기 (실제 글자 크기 · 줄 간격 · 좌우 여백)
             Container(
               key: Key('display-preview-${profile.name}'),

@@ -155,8 +155,44 @@ class LibraryStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 시리즈 자동 묶기 (서재 목록에서 '작품명 1권 · 2권 …'을 한 카드로). 기본 끔.
+  bool groupSeries = false;
+
+  /// 묶지 않기로 한 시리즈 열쇠
+  final Set<String> ungroupedSeries = {};
+
+  void setGroupSeries(bool on) {
+    groupSeries = on;
+    _p.setBool('library.groupSeries', on);
+    notifyListeners();
+  }
+
+  void ungroupSeries(String key) {
+    if (!ungroupedSeries.add(key)) return;
+    _p.setStringList('library.ungroupedSeries', ungroupedSeries.toList());
+    notifyListeners();
+  }
+
+  void regroupSeries(String key) {
+    if (!ungroupedSeries.remove(key)) return;
+    _p.setStringList('library.ungroupedSeries', ungroupedSeries.toList());
+    notifyListeners();
+  }
+
+  /// 풀어 둔 시리즈 다시 묶기
+  void regroupAllSeries() {
+    if (ungroupedSeries.isEmpty) return;
+    ungroupedSeries.clear();
+    _p.remove('library.ungroupedSeries');
+    notifyListeners();
+  }
+
   Future<void> load() async {
     _p = await SharedPreferences.getInstance();
+    groupSeries = _p.getBool('library.groupSeries') ?? false;
+    ungroupedSeries
+      ..clear()
+      ..addAll(_p.getStringList('library.ungroupedSeries') ?? const []);
     _books.clear();
     _covers.clear();
     final raw = _p.getString(_key);

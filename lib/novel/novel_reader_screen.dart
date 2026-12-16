@@ -11,6 +11,7 @@ import '../reader/page_turn.dart';
 import '../reader/reader_settings.dart';
 import '../reader/screen_profile.dart';
 import '../reader/tap_zones.dart';
+import '../reader/volume_keys.dart';
 import 'book_spread.dart';
 import 'novel_book.dart';
 import 'novel_settings.dart';
@@ -1052,77 +1053,89 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
     ScreenProfiles.instance.observe(
         MediaQuery.sizeOf(context), MediaQuery.displayFeaturesOf(context));
     _syncLayout();
-    return KeepScreenOn(
-      child: CallbackShortcuts(
-        bindings: {
-          // ←/→: 화면에서 그쪽 방향 (오→왼 책이면 ←가 다음)
-          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-              _rtl && _paged ? prev() : next(),
-          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-              _rtl && _paged ? next() : prev(),
-          const SingleActivator(LogicalKeyboardKey.arrowDown): () => _nudge(1),
-          const SingleActivator(LogicalKeyboardKey.arrowUp): () => _nudge(-1),
-          const SingleActivator(LogicalKeyboardKey.pageDown): () => _screen(1),
-          const SingleActivator(LogicalKeyboardKey.space): () => _screen(1),
-          const SingleActivator(LogicalKeyboardKey.pageUp): () => _screen(-1),
-          const SingleActivator(LogicalKeyboardKey.space, shift: true): () =>
-              _screen(-1),
-          const SingleActivator(LogicalKeyboardKey.home): () => _edge(false),
-          const SingleActivator(LogicalKeyboardKey.end): () => _edge(true),
-          const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
-              goChapter(chapter - 1),
-          const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
-              goChapter(chapter + 1),
-          const SingleActivator(LogicalKeyboardKey.keyP): () =>
-              goChapter(chapter - 1),
-          const SingleActivator(LogicalKeyboardKey.keyN): () =>
-              goChapter(chapter + 1),
-          const SingleActivator(LogicalKeyboardKey.equal): () => _bumpFont(1),
-          const SingleActivator(LogicalKeyboardKey.add): () => _bumpFont(1),
-          const SingleActivator(LogicalKeyboardKey.minus): () => _bumpFont(-1),
-          const SingleActivator(LogicalKeyboardKey.keyC): showToc,
-          const SingleActivator(LogicalKeyboardKey.keyB): _toggleBookmark,
-          const SingleActivator(LogicalKeyboardKey.keyV): _toggleFlow,
-          const SingleActivator(LogicalKeyboardKey.keyT): _cycleTheme,
-          const SingleActivator(LogicalKeyboardKey.keyE): _cycleEffect,
-          const SingleActivator(LogicalKeyboardKey.keyW): _togglePagesPerTurn,
-          const SingleActivator(LogicalKeyboardKey.keyM): _toggleMenu,
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              Navigator.of(context).maybePop(),
-        },
-        child: Focus(
-          autofocus: true,
-          child: Scaffold(
-            backgroundColor: ns.theme.background,
-            extendBodyBehindAppBar: true,
-            // 아래 메뉴가 떠도 본문 높이는 그대로 (쪽 나눔이 다시 계산돼 흔들리지 않게)
-            extendBody: true,
-            appBar: _ui ? _appBar() : null,
-            bottomNavigationBar: _ui ? _bottomBar() : null,
-            body: LayoutBuilder(builder: (_, c) {
-              final content = _paged ? _pagedView(c) : _scrollView();
-              return Stack(children: [
-                Positioned.fill(
-                  child: Listener(
-                    onPointerSignal: _onPointerSignal,
-                    onPointerDown: _onPointerDown,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      onTapUp: (d) => _onTapUp(d, c.biggest),
-                      child: SelectionContainer.disabled(child: content),
+    return VolumeKeyHandler(
+      // 볼륨 키 (설정 > 조작 · 입력): 쪽 · 화 넘기기, '기기 음량'이면 그대로 음량
+      actions: {
+        VolumeKeyAction.nextPage: next,
+        VolumeKeyAction.prevPage: prev,
+        VolumeKeyAction.nextChapter: () => goChapter(chapter + 1),
+        VolumeKeyAction.prevChapter: () => goChapter(chapter - 1),
+      },
+      child: KeepScreenOn(
+        child: CallbackShortcuts(
+          bindings: {
+            // ←/→: 화면에서 그쪽 방향 (오→왼 책이면 ←가 다음)
+            const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                _rtl && _paged ? prev() : next(),
+            const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                _rtl && _paged ? next() : prev(),
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                _nudge(1),
+            const SingleActivator(LogicalKeyboardKey.arrowUp): () => _nudge(-1),
+            const SingleActivator(LogicalKeyboardKey.pageDown): () =>
+                _screen(1),
+            const SingleActivator(LogicalKeyboardKey.space): () => _screen(1),
+            const SingleActivator(LogicalKeyboardKey.pageUp): () => _screen(-1),
+            const SingleActivator(LogicalKeyboardKey.space, shift: true): () =>
+                _screen(-1),
+            const SingleActivator(LogicalKeyboardKey.home): () => _edge(false),
+            const SingleActivator(LogicalKeyboardKey.end): () => _edge(true),
+            const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
+                goChapter(chapter - 1),
+            const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
+                goChapter(chapter + 1),
+            const SingleActivator(LogicalKeyboardKey.keyP): () =>
+                goChapter(chapter - 1),
+            const SingleActivator(LogicalKeyboardKey.keyN): () =>
+                goChapter(chapter + 1),
+            const SingleActivator(LogicalKeyboardKey.equal): () => _bumpFont(1),
+            const SingleActivator(LogicalKeyboardKey.add): () => _bumpFont(1),
+            const SingleActivator(LogicalKeyboardKey.minus): () =>
+                _bumpFont(-1),
+            const SingleActivator(LogicalKeyboardKey.keyC): showToc,
+            const SingleActivator(LogicalKeyboardKey.keyB): _toggleBookmark,
+            const SingleActivator(LogicalKeyboardKey.keyV): _toggleFlow,
+            const SingleActivator(LogicalKeyboardKey.keyT): _cycleTheme,
+            const SingleActivator(LogicalKeyboardKey.keyE): _cycleEffect,
+            const SingleActivator(LogicalKeyboardKey.keyW): _togglePagesPerTurn,
+            const SingleActivator(LogicalKeyboardKey.keyM): _toggleMenu,
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                Navigator.of(context).maybePop(),
+          },
+          child: Focus(
+            autofocus: true,
+            child: Scaffold(
+              backgroundColor: ns.theme.background,
+              extendBodyBehindAppBar: true,
+              // 아래 메뉴가 떠도 본문 높이는 그대로 (쪽 나눔이 다시 계산돼 흔들리지 않게)
+              extendBody: true,
+              appBar: _ui ? _appBar() : null,
+              bottomNavigationBar: _ui ? _bottomBar() : null,
+              body: LayoutBuilder(builder: (_, c) {
+                final content = _paged ? _pagedView(c) : _scrollView();
+                return Stack(children: [
+                  Positioned.fill(
+                    child: Listener(
+                      onPointerSignal: _onPointerSignal,
+                      onPointerDown: _onPointerDown,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTapUp: (d) => _onTapUp(d, c.biggest),
+                        child: SelectionContainer.disabled(child: content),
+                      ),
                     ),
                   ),
-                ),
-                const Positioned.fill(child: NightFilterOverlay()),
-                if (_loading)
-                  const Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    child: LinearProgressIndicator(),
-                  ),
-              ]);
-            }),
+                  const Positioned.fill(child: NightFilterOverlay()),
+                  if (_loading)
+                    const Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: LinearProgressIndicator(),
+                    ),
+                ]);
+              }),
+            ),
           ),
         ),
       ),

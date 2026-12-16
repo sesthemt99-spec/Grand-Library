@@ -10,6 +10,7 @@ import 'security/app_lock.dart';
 import 'web/adblock_store.dart';
 import 'store.dart';
 import 'update/update_flow.dart';
+import 'web/bookmark_updates.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,6 +21,7 @@ Future<void> main() async {
   await NovelSettings.instance.load();
   await AdBlockStore.instance.load();
   await DisplayPresets.instance.load(); // 소설 설정 다음 (지금 값 이어받기)
+  await BookmarkUpdates.instance.load();
   runApp(ToonHubApp(store: store));
 }
 

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_info.dart';
 import '../models.dart';
 import '../reader/library_screen.dart';
+import '../reader/reader_settings.dart';
 import '../store.dart';
 import '../web/url_utils.dart';
 import '../web/adblock.dart';
@@ -11,6 +12,7 @@ import 'adblock_rules_sheet.dart';
 import 'bookmarks_page.dart';
 import 'settings_screen.dart';
 import 'site_rules_sheet.dart';
+import 'split_view.dart';
 import 'viewer_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -33,8 +35,18 @@ class _HomeScreenState extends State<HomeScreen> {
     (Icons.collections_bookmark_outlined, Icons.collections_bookmark, '서재'),
   ];
 
+  /// 2단 보기 오른쪽 칸
+  final _detailKey = GlobalKey<NavigatorState>();
+
+  /// 지금 2단으로 보이는지 (설정 켬 + 넓은 화면 + 북마크 · 서재 탭)
+  bool _splitActive(BuildContext context) =>
+      ReaderSettings.instance.splitView &&
+      (_tab == 1 || _tab == 3) &&
+      splitViewAvailable(
+          MediaQuery.sizeOf(context), MediaQuery.displayFeaturesOf(context));
+
   void _open(Site site, String url) {
-    Navigator.of(context).push(MaterialPageRoute(
+    final route = MaterialPageRoute<void>(
       builder: (_) => ViewerScreen(
         store: store,
         site: site,
@@ -47,7 +59,11 @@ class _HomeScreenState extends State<HomeScreen> {
           _ => '서재',
         },
       ),
-    ));
+    );
+    final detail = _splitActive(context) ? _detailKey.currentState : null;
+    detail != null
+        ? detail.pushAndRemoveUntil(route, (r) => r.isFirst)
+        : Navigator.of(context).push(route);
   }
 
   Site _siteFor(String id, String url) =>
@@ -63,10 +79,14 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: store,
+      listenable: Listenable.merge([store, ReaderSettings.instance]),
       builder: (context, _) {
         final wide = MediaQuery.sizeOf(context).width >= 720;
-        final body = switch (_tab) {
+        final split = _splitActive(context);
+        final canSplit = (_tab == 1 || _tab == 3) &&
+            splitViewAvailable(MediaQuery.sizeOf(context),
+                MediaQuery.displayFeaturesOf(context));
+        final list = switch (_tab) {
           0 => _sitesPage(),
           1 => BookmarksPage(
               store: store,
@@ -80,6 +100,22 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           _ => const LibraryPage(),
         };
+        // 넓은 화면 2단: 왼쪽 목록 고정 + 오른쪽 뷰어 칸
+        final body = !split
+            ? list
+            : SplitDetailScope(
+                navigatorKey: _detailKey,
+                child: LayoutBuilder(
+                  builder: (context, c) => Row(children: [
+                    SizedBox(width: splitListWidth(c.maxWidth), child: list),
+                    const VerticalDivider(width: 1),
+                    Expanded(
+                        child: SplitDetailPane(
+                            key: const Key('split-detail'),
+                            navigatorKey: _detailKey)),
+                  ]),
+                ),
+              );
 
         final appBar = AppBar(
           // 첫 탭(서비스)은 앱 이름 '대도서관 · Grand Library'
@@ -87,6 +123,16 @@ class _HomeScreenState extends State<HomeScreen> {
               ? appFullName
               : _destinations[_tab].$3),
           actions: [
+            if (canSplit)
+              IconButton(
+                key: const Key('home-split-toggle'),
+                tooltip: split ? '2단 보기 끄기' : '2단 보기 (왼쪽 목록 + 오른쪽 뷰어)',
+                isSelected: split,
+                icon: const Icon(Icons.vertical_split_outlined),
+                selectedIcon: const Icon(Icons.vertical_split),
+                onPressed: () => ReaderSettings.instance
+                    .update((s) => s.splitView = !s.splitView),
+              ),
             if (_tab == 2 && store.history.isNotEmpty)
               IconButton(
                 tooltip: '기록 모두 지우기',

@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../novel/novel_settings.dart';
+import 'reader_settings.dart';
 
 /// 화면 형태별 글자 · 여백 프리셋.
 ///
@@ -83,12 +84,24 @@ class TypographyPreset {
   /// 이 화면이 되면 자동으로 적용 · 바꾼 값을 이 화면에 저장 (끄면 공통 설정 그대로)
   final bool autoApply;
 
+  /// 화면 밝기(어둡게) · 블루라이트(색온도) 필터도 이 화면 값으로 (기본 끔 = 공통 필터 그대로)
+  final bool filters;
+
+  /// 어둡게 (0 = 끔 ~ 0.6) — 화면 밝기를 낮춘 효과
+  final double dimming;
+
+  /// 블루라이트 줄이기 · 색온도 (0 = 끔 ~ 1)
+  final double warmth;
+
   const TypographyPreset({
     required this.fontSize,
     required this.lineHeight,
     required this.horizontalMargin,
     required this.verticalMargin,
     this.autoApply = true,
+    this.filters = false,
+    this.dimming = 0,
+    this.warmth = 0,
   });
 
   /// 기본 글자 크기(18) 대비 배율
@@ -101,6 +114,9 @@ class TypographyPreset {
     double? horizontalMargin,
     double? verticalMargin,
     bool? autoApply,
+    bool? filters,
+    double? dimming,
+    double? warmth,
   }) =>
       TypographyPreset(
         fontSize: fontSize ?? this.fontSize,
@@ -108,6 +124,9 @@ class TypographyPreset {
         horizontalMargin: horizontalMargin ?? this.horizontalMargin,
         verticalMargin: verticalMargin ?? this.verticalMargin,
         autoApply: autoApply ?? this.autoApply,
+        filters: filters ?? this.filters,
+        dimming: dimming ?? this.dimming,
+        warmth: warmth ?? this.warmth,
       ).clamped();
 
   TypographyPreset clamped() => TypographyPreset(
@@ -116,6 +135,9 @@ class TypographyPreset {
         horizontalMargin: _round(horizontalMargin.clamp(8, 64).toDouble(), 1),
         verticalMargin: _round(verticalMargin.clamp(8, 64).toDouble(), 1),
         autoApply: autoApply,
+        filters: filters,
+        dimming: _round(dimming.clamp(0, 0.6).toDouble(), 100),
+        warmth: _round(warmth.clamp(0, 1).toDouble(), 100),
       );
 
   static double _round(double v, int k) => (v * k).roundToDouble() / k;
@@ -127,6 +149,10 @@ class TypographyPreset {
       horizontalMargin == o.horizontalMargin &&
       verticalMargin == o.verticalMargin;
 
+  /// 필터 값만 같은지
+  bool sameFilters(TypographyPreset o) =>
+      dimming == o.dimming && warmth == o.warmth;
+
   Map<String, dynamic> toJson() => {
         'fontSize': fontSize,
         'fontScale': double.parse(fontScale.toStringAsFixed(3)),
@@ -134,6 +160,10 @@ class TypographyPreset {
         'horizontalMargin': horizontalMargin,
         'verticalMargin': verticalMargin,
         'autoApply': autoApply,
+        // v1.19: 화면별 밝기 · 색온도 (예전 백업엔 없어도 기본값으로)
+        'filters': filters,
+        'dimming': dimming,
+        'warmth': warmth,
       };
 
   /// 빠지거나 이상한 값은 [fallback]으로, 범위를 벗어나면 맞춰요.
@@ -154,6 +184,9 @@ class TypographyPreset {
       verticalMargin: numOf('verticalMargin') ?? fallback.verticalMargin,
       autoApply:
           j['autoApply'] is bool ? j['autoApply'] as bool : fallback.autoApply,
+      filters: j['filters'] is bool ? j['filters'] as bool : fallback.filters,
+      dimming: numOf('dimming') ?? fallback.dimming,
+      warmth: numOf('warmth') ?? fallback.warmth,
     ).clamped();
   }
 
@@ -161,15 +194,17 @@ class TypographyPreset {
   bool operator ==(Object other) =>
       other is TypographyPreset &&
       sameValues(other) &&
-      autoApply == other.autoApply;
+      autoApply == other.autoApply &&
+      filters == other.filters &&
+      sameFilters(other);
 
   @override
-  int get hashCode => Object.hash(
-      fontSize, lineHeight, horizontalMargin, verticalMargin, autoApply);
+  int get hashCode => Object.hash(fontSize, lineHeight, horizontalMargin,
+      verticalMargin, autoApply, filters, dimming, warmth);
 
   @override
   String toString() =>
-      'TypographyPreset($fontSize, x$lineHeight, h$horizontalMargin, v$verticalMargin, auto: $autoApply)';
+      'TypographyPreset($fontSize, x$lineHeight, h$horizontalMargin, v$verticalMargin, auto: $autoApply, filters: $filters $dimming/$warmth)';
 }
 
 /// 화면별 기본 프리셋 (실사용 기준)
@@ -215,6 +250,7 @@ class DisplayPresets extends ChangeNotifier {
   bool _listening = false;
 
   NovelSettings get _novel => NovelSettings.instance;
+  ReaderSettings get _reader => ReaderSettings.instance;
 
   TypographyPreset presetFor(DisplayProfile p) =>
       _presets[p] ?? defaultTypographyPresets[p]!;
@@ -239,6 +275,7 @@ class DisplayPresets extends ChangeNotifier {
             _p!.containsKey('novel.sidePadding'));
     if (!_listening) {
       _novel.addListener(_onNovelChanged);
+      _reader.addListener(_onReaderChanged);
       _listening = true;
     }
   }
@@ -364,21 +401,53 @@ class DisplayPresets extends ChangeNotifier {
         verticalMargin: _novel.verticalPadding,
       );
 
-  /// 지금 화면 프리셋을 소설 리더 설정에 (자동 적용일 때만)
+  /// 지금 화면 프리셋을 소설 리더 설정(과, 켜 두었으면 밝기 · 색온도 필터)에 (자동 적용일 때만)
   void _applyActive() {
     final pr = activePreset;
     if (pr == null || !pr.autoApply) return;
-    if (_fromNovel(pr).sameValues(pr)) return;
     _applying = true;
     try {
-      _novel.update((s) => s
-        ..fontSize = pr.fontSize
-        ..lineHeight = pr.lineHeight
-        ..sidePadding = pr.horizontalMargin
-        ..verticalPadding = pr.verticalMargin);
+      if (!_fromNovel(pr).sameValues(pr)) {
+        _novel.update((s) => s
+          ..fontSize = pr.fontSize
+          ..lineHeight = pr.lineHeight
+          ..sidePadding = pr.horizontalMargin
+          ..verticalPadding = pr.verticalMargin);
+      }
+      if (pr.filters && _reader.isLoaded && !_fromReader(pr).sameFilters(pr)) {
+        _reader.update((s) => s
+          ..nightFilter = pr.dimming
+          ..warmth = pr.warmth);
+      }
     } finally {
       _applying = false;
     }
+  }
+
+  TypographyPreset _fromReader(TypographyPreset base) =>
+      base.copyWith(dimming: _reader.nightFilter, warmth: _reader.warmth);
+
+  /// 화면별 필터를 켠 화면에서 어둡게 · 색온도를 바꾸면 그 화면 프리셋에 저장
+  void _onReaderChanged() {
+    if (_applying) return;
+    final p = active, pr = activePreset;
+    if (p == null || pr == null || !pr.autoApply || !pr.filters) return;
+    final now = _fromReader(pr);
+    if (now.sameFilters(pr)) return;
+    _presets[p] = now;
+    _stored.add(p);
+    _save();
+    notifyListeners();
+  }
+
+  /// 이 화면에서 밝기 · 색온도도 따로 쓰기 켜기/끄기. 켤 때는 지금 필터 값으로 시작해요.
+  void setFilters(DisplayProfile p, bool on) {
+    final cur = presetFor(p);
+    setPreset(
+        p,
+        on && _reader.isLoaded
+            ? _fromReader(cur).copyWith(filters: true)
+            : cur.copyWith(filters: on));
   }
 
   /// 사용자가 리더 · 설정에서 글자 크기 · 여백을 바꾸면 지금 화면 프리셋으로 저장

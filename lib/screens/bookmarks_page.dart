@@ -7,6 +7,8 @@ import '../reader/library_store.dart';
 import '../reader/reader_settings.dart';
 import '../reader/tag_editor.dart';
 import '../store.dart';
+import '../web/bookmark_updates.dart';
+import 'random_pick_dialog.dart';
 
 /// 통합 북마크: 웹 북마크(☆)와 서재 즐겨찾기(♥)를 한 곳에서.
 /// - 읽기 진도: 웹은 마지막 본 화 · 읽은 시각, 내 파일은 쪽 · 진행률
@@ -268,8 +270,40 @@ class _BookmarksPageState extends State<BookmarksPage> {
       };
 
   // ---------- 열기 ----------
+  final updates = BookmarkUpdates.instance;
+
+  /// 새 회차 확인 (사용자가 누를 때만)
+  Future<void> _checkUpdates() async {
+    final messenger = ScaffoldMessenger.of(context);
+    updates.prune(store.bookmarks.map((b) => b.url));
+    final r = await updates.checkAll(store.bookmarks);
+    if (!mounted) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(r.message)));
+  }
+
+  void _randomPick() => showRandomPick(
+        context,
+        candidates: pickCandidates(
+          web: store.bookmarks,
+          books: lib.query(),
+          siteName: widget.siteName,
+        ),
+        onOpen: (id) {
+          if (id.startsWith('w:')) {
+            final url = id.substring(2);
+            final w = store.bookmarks.where((b) => b.url == url).firstOrNull;
+            if (w != null) _open(_Item.web(w));
+          } else {
+            LibraryPage.openPath(context, id.substring(2));
+          }
+        },
+      );
+
   void _open(_Item i, {bool resume = true}) {
     if (i.web != null) {
+      updates.markSeen(i.web!.url); // 열면 N 배지 지우기
       widget.onOpenWeb(i.web!, resume ? i.web!.resumeUrl : i.web!.url);
     } else {
       LibraryPage.openPath(context, i.book!.path);
@@ -279,7 +313,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([store, lib]),
+      listenable: Listenable.merge([store, lib, updates]),
       builder: (context, _) {
         final items = _items();
         _selected.removeWhere((id) => !items.any((i) => i.id == id));
@@ -345,6 +379,34 @@ class _BookmarksPageState extends State<BookmarksPage> {
             icon: const Icon(Icons.delete_sweep_outlined),
             label: const Text('모두 해제'),
             onPressed: count == 0 ? null : _clearAll,
+          ),
+          const SizedBox(width: 6),
+          // 새 회차 확인: 누를 때만 목록 페이지를 한 번씩 받아 봐요 (자동 확인 없음)
+          ActionChip(
+            key: const Key('bookmarks-check-updates'),
+            avatar: updates.checking
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.sync, size: 16),
+            label: Text(updates.checking
+                ? '확인 중 ${updates.done}/${updates.total}'
+                : updates.newCount > 0
+                    ? '새 회차 ${updates.newCount}'
+                    : '업데이트 확인'),
+            tooltip: '웹 북마크 작품 목록에 새 회차가 있는지 지금 확인',
+            onPressed: updates.checking || store.bookmarks.isEmpty
+                ? null
+                : _checkUpdates,
+          ),
+          const SizedBox(width: 6),
+          ActionChip(
+            key: const Key('bookmarks-random'),
+            avatar: const Icon(Icons.casino_outlined, size: 16),
+            label: const Text('오늘 뭐 볼까?'),
+            tooltip: '읽는 중 · 보류 작품 중에서 하나 골라 주기',
+            onPressed: _randomPick,
           ),
         ]),
       ),
@@ -494,6 +556,21 @@ class _BookmarksPageState extends State<BookmarksPage> {
             ),
             child: Text(i.status.short,
                 style: TextStyle(fontSize: 11, color: cs.onTertiaryContainer)),
+          ),
+        if (i.web != null && updates.isNew(i.web!.url))
+          Container(
+            key: ValueKey('bookmark-new-${i.web!.url}'),
+            margin: const EdgeInsets.only(right: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+            decoration: BoxDecoration(
+              color: cs.error,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text('N',
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: cs.onError)),
           ),
         Expanded(
           child: Text(i.title, maxLines: 1, overflow: TextOverflow.ellipsis),

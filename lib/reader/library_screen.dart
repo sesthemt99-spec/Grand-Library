@@ -7,10 +7,13 @@ import 'package:path/path.dart' as p;
 
 import '../novel/novel_book.dart';
 import '../novel/novel_reader_screen.dart';
+import '../screens/random_pick_dialog.dart';
+import '../screens/split_view.dart';
 import 'library_store.dart';
 import 'local_book.dart';
 import 'reader_screen.dart';
 import 'reader_settings.dart';
+import 'series.dart';
 import 'tag_editor.dart';
 
 /// 폴더 선택 결과(Uri)를 파일 경로로 바꿉니다.
@@ -28,13 +31,13 @@ String? directoryUriToPath(Uri uri) {
   final segs = uri.pathSegments;
   final i = segs.indexOf('tree');
   if (i < 0 || i + 1 >= segs.length) return null;
-  final docId = segs[i + 1]; // pathSegments는 이미 %-디코딩돼 있어요. 예: primary:Download/만화
+  final docId =
+      segs[i + 1]; // pathSegments는 이미 %-디코딩돼 있어요. 예: primary:Download/만화
   final colon = docId.indexOf(':');
   if (colon < 0) return null;
   final volume = docId.substring(0, colon);
   final rel = docId.substring(colon + 1);
-  final root =
-      volume == 'primary' ? '/storage/emulated/0' : '/storage/$volume';
+  final root = volume == 'primary' ? '/storage/emulated/0' : '/storage/$volume';
   return rel.isEmpty ? root : '$root/$rel';
 }
 
@@ -47,22 +50,47 @@ class LibraryPage extends StatefulWidget {
   static Future<void> openPath(BuildContext context, String path) async {
     if (NovelBook.isNovelPath(path)) return openNovel(context, path);
     final nav = Navigator.of(context);
+    // 2단 보기 중이면 오른쪽 칸에서 열어요 (앞 화면은 닫고)
+    final detail = SplitDetailScope.maybeOf(context)?.navigatorKey.currentState;
     final messenger = ScaffoldMessenger.of(context);
     try {
       final book = await LocalBook.open(path);
       ReaderSettings.instance.addRecentBook(path);
       LibraryStore.instance.touch(path, pageCount: book.pages.length);
-      await nav.push(
-          MaterialPageRoute(builder: (_) => ReaderScreen(book: book)));
+      final route =
+          MaterialPageRoute<void>(builder: (_) => ReaderScreen(book: book));
+      detail != null
+          ? await detail.pushAndRemoveUntil(route, (r) => r.isFirst)
+          : await nav.push(route);
       LibraryStore.instance.touch(path, pageCount: book.pages.length);
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('열지 못했어요: $e')));
     }
   }
 
-  /// TXT · EPUB 소설: 소설 리더로 열고, 서재에 등록 (쪽수 = 화 수, 이어보기 = 화 번호)
-  static Future<void> openNovel(BuildContext context, String path) async {
+  /// 지금 화면(뷰어)을 [path] 책으로 바꿔 열기 (시리즈 앞/뒤 권)
+  static Future<void> replacePath(BuildContext context, String path) async {
+    if (NovelBook.isNovelPath(path)) {
+      return openNovel(context, path, replace: true);
+    }
     final nav = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final book = await LocalBook.open(path);
+      ReaderSettings.instance.addRecentBook(path);
+      LibraryStore.instance.touch(path, pageCount: book.pages.length);
+      await nav.pushReplacement(
+          MaterialPageRoute(builder: (_) => ReaderScreen(book: book)));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('열지 못했어요: $e')));
+    }
+  }
+
+  /// TXT · EPUB 소설: 소설 리더로 열고, 서재에 등록 (쪽수 = 화 수, 이어보기 = 화 번호)
+  static Future<void> openNovel(BuildContext context, String path,
+      {bool replace = false}) async {
+    final nav = Navigator.of(context);
+    final detail = SplitDetailScope.maybeOf(context)?.navigatorKey.currentState;
     final messenger = ScaffoldMessenger.of(context);
     final lib = LibraryStore.instance;
     final rs = ReaderSettings.instance;
@@ -78,14 +106,21 @@ class LibraryPage extends StatefulWidget {
             content: Text('한글 인코딩(EUC-KR/CP949) 파일로 읽었어요.'),
             duration: Duration(seconds: 2)));
       }
-      await nav.push(MaterialPageRoute(
+      final route = MaterialPageRoute<void>(
         builder: (_) => NovelReaderScreen(
           book: book,
           isBookmarked: (b) => lib[b.path]?.favorite ?? false,
           onToggleBookmark: (b) => lib.toggleFavorite(b.path),
           onProgress: (b, pos) => rs.saveLastPage(b.path, pos.chapter),
         ),
-      ));
+      );
+      if (replace) {
+        await nav.pushReplacement(route);
+      } else if (detail != null) {
+        await detail.pushAndRemoveUntil(route, (r) => r.isFirst);
+      } else {
+        await nav.push(route);
+      }
       lib.touch(path, pageCount: book.chapters.length);
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('열지 못했어요: $e')));
@@ -137,6 +172,9 @@ class _LibraryPageState extends State<LibraryPage> {
   final _search = TextEditingController();
   final _focus = FocusNode();
   bool _favOnly = false;
+
+  /// 펼쳐 본 시리즈 (열쇠)
+  final Set<String> _expanded = {};
 
   /// 여러 권 선택 모드 (길게 눌러 시작)
   final Set<String> _selected = {};
@@ -202,14 +240,151 @@ class _LibraryPageState extends State<LibraryPage> {
                       ),
                     ),
                   )
-                : ListView.builder(
-                    padding: const EdgeInsets.only(bottom: 88),
-                    itemCount: books.length,
-                    itemBuilder: (_, i) => _tile(books[i]),
-                  ),
+                : lib.groupSeries && !_selecting
+                    ? _groupedList(books)
+                    : ListView.builder(
+                        padding: const EdgeInsets.only(bottom: 88),
+                        itemCount: books.length,
+                        itemBuilder: (_, i) => _tile(books[i]),
+                      ),
           ),
         ]);
       },
+    );
+  }
+
+  void _toggleExpanded(String key) => setState(() =>
+      _expanded.contains(key) ? _expanded.remove(key) : _expanded.add(key));
+
+  /// 시리즈로 묶은 목록 (묶기를 켰고 여러 권 선택 중이 아닐 때)
+  Widget _groupedList(List<BookMeta> books) {
+    final entries = groupSeries(books, ungrouped: lib.ungroupedSeries);
+    final rows = <Widget Function()>[];
+    for (final e in entries) {
+      final g = e.series;
+      if (g == null) {
+        final b = e.book!;
+        rows.add(() => _tile(b));
+        continue;
+      }
+      rows.add(() => _seriesCard(g));
+      if (_expanded.contains(g.key)) {
+        for (final b in g.books) {
+          rows.add(() => Padding(
+                key: ValueKey('series-child-${b.path}'),
+                padding: const EdgeInsets.only(left: 28),
+                child: _tile(b),
+              ));
+        }
+      }
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 88),
+      itemCount: rows.length,
+      itemBuilder: (_, i) => rows[i](),
+    );
+  }
+
+  /// 시리즈 카드: 표지 · 권 수 · 전체 진행률 · 다음 이어볼 권 바로 열기 · 펼치기 · 묶음 풀기
+  Widget _seriesCard(SeriesGroup g) {
+    final rs = ReaderSettings.instance;
+    final cs = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final progress = g.progress(rs.lastPage);
+    final done = g.finishedCount(rs.lastPage);
+    final next = g.next(rs.lastPage);
+    final open = _expanded.contains(g.key);
+    final nextNo = splitSeriesTitle(next.title).number;
+    return Card(
+      key: ValueKey('series-${g.key}'),
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      child: InkWell(
+        onTap: () => _toggleExpanded(g.key),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(children: [
+            Stack(children: [
+              BookCover(path: g.books.first.path, size: 64),
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                      color: cs.primary,
+                      borderRadius: BorderRadius.circular(8)),
+                  child: Text('${g.books.length}',
+                      style: text.labelSmall?.copyWith(color: cs.onPrimary)),
+                ),
+              ),
+            ]),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Icon(Icons.collections_bookmark_outlined,
+                        size: 16, color: cs.primary),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(g.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.titleMedium),
+                    ),
+                  ]),
+                  const SizedBox(height: 2),
+                  Text(
+                      '${g.books.length}권 · $done권 완독 · 전체 ${(progress * 100).round()}%',
+                      key: ValueKey('series-progress-${g.key}'),
+                      style: text.bodySmall),
+                  const SizedBox(height: 6),
+                  LinearProgressIndicator(value: progress),
+                  Row(children: [
+                    Flexible(
+                      child: FilledButton.tonalIcon(
+                        key: ValueKey('series-continue-${g.key}'),
+                        style: const ButtonStyle(
+                            visualDensity: VisualDensity.compact),
+                        icon: const Icon(Icons.play_arrow, size: 18),
+                        label: Text(nextNo != null ? '이어보기 · $nextNo' : '이어보기',
+                            overflow: TextOverflow.ellipsis),
+                        onPressed: () =>
+                            LibraryPage.openPath(context, next.path),
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: open ? '접기' : '권 · 화 펼치기',
+                      icon: Icon(open ? Icons.expand_less : Icons.expand_more),
+                      onPressed: () => _toggleExpanded(g.key),
+                    ),
+                    PopupMenuButton<String>(
+                      key: ValueKey('series-menu-${g.key}'),
+                      onSelected: (v) {
+                        if (v != 'ungroup') return;
+                        lib.ungroupSeries(g.key);
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text('"${g.title}" 묶음을 풀었어요'),
+                          action: SnackBarAction(
+                              label: '되돌리기',
+                              onPressed: () => lib.regroupSeries(g.key)),
+                        ));
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                            value: 'ungroup', child: Text('이 시리즈 묶음 풀기')),
+                      ],
+                    ),
+                  ]),
+                ],
+              ),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -293,9 +468,7 @@ class _LibraryPageState extends State<LibraryPage> {
                 onLongPress: () => _searchTag(t, exclude: true),
                 child: ActionChip(
                   avatar: Icon(
-                      lib.favoriteTags.contains(t)
-                          ? Icons.star
-                          : Icons.add,
+                      lib.favoriteTags.contains(t) ? Icons.star : Icons.add,
                       size: 16),
                   label: Text(t),
                   tooltip: '누르면 이 태그로 검색 · 길게 누르면 빼고 검색',
@@ -333,11 +506,13 @@ class _LibraryPageState extends State<LibraryPage> {
                 value: s,
                 label: Text(s.short),
                 tooltip: s.label,
-                icon: Icon(switch (s) {
-                  LibrarySort.recentRead => Icons.history,
-                  LibrarySort.added => Icons.schedule,
-                  LibrarySort.title => Icons.sort_by_alpha,
-                }, size: 16),
+                icon: Icon(
+                    switch (s) {
+                      LibrarySort.recentRead => Icons.history,
+                      LibrarySort.added => Icons.schedule,
+                      LibrarySort.title => Icons.sort_by_alpha,
+                    },
+                    size: 16),
               ),
           ],
           selected: {lib.sort},
@@ -368,6 +543,24 @@ class _LibraryPageState extends State<LibraryPage> {
           label: Text('태그 ${lib.allTags.length}'),
           tooltip: '모든 태그 보기 · 이름 바꾸기 · 지우기',
           onPressed: () => showAllTagsSheet(context, onSearch: _searchTag),
+        ),
+        const SizedBox(width: 10),
+        FilterChip(
+          key: const Key('library-group-series'),
+          avatar: const Icon(Icons.collections_bookmark_outlined, size: 16),
+          label: const Text('시리즈 묶기'),
+          tooltip: "'작품명 1권 · 2권'처럼 이어지는 파일을 한 카드로",
+          selected: lib.groupSeries,
+          onSelected: lib.setGroupSeries,
+        ),
+        const SizedBox(width: 10),
+        ActionChip(
+          key: const Key('library-random'),
+          avatar: const Icon(Icons.casino_outlined, size: 16),
+          label: const Text('오늘 뭐 볼까?'),
+          tooltip: '읽는 중 · 보류 작품 중에서 하나 골라 주기',
+          onPressed: () => showLibraryRandomPick(context,
+              openPath: (p) => LibraryPage.openPath(context, p)),
         ),
       ]),
     );
@@ -403,7 +596,8 @@ class _LibraryPageState extends State<LibraryPage> {
         ),
         IconButton(
           tooltip: allFav ? '즐겨찾기 해제' : '즐겨찾기',
-          icon: Icon(allFav ? Icons.heart_broken_outlined : Icons.favorite_border),
+          icon: Icon(
+              allFav ? Icons.heart_broken_outlined : Icons.favorite_border),
           onPressed: () => lib.setFavorite(_selected, !allFav),
         ),
         IconButton(
@@ -418,8 +612,7 @@ class _LibraryPageState extends State<LibraryPage> {
   void _removeSelected() {
     final removed = [
       for (final p in _selected)
-        if (lib[p] != null)
-          (lib[p]!, ReaderSettings.instance.lastPage(p))
+        if (lib[p] != null) (lib[p]!, ReaderSettings.instance.lastPage(p))
     ];
     for (final r in removed) {
       lib.remove(r.$1.path);
@@ -466,8 +659,7 @@ class _LibraryPageState extends State<LibraryPage> {
               borderRadius: BorderRadius.circular(4),
             ),
             child: Text(t,
-                style:
-                    TextStyle(fontSize: 11, color: cs.onSecondaryContainer)),
+                style: TextStyle(fontSize: 11, color: cs.onSecondaryContainer)),
           ),
         );
 
@@ -481,8 +673,8 @@ class _LibraryPageState extends State<LibraryPage> {
                 : null,
         onLongPress: () => _toggleSelect(b.path),
         child: Padding(
-          padding: EdgeInsets.symmetric(
-              horizontal: 12, vertical: compact ? 4 : 8),
+          padding:
+              EdgeInsets.symmetric(horizontal: 12, vertical: compact ? 4 : 8),
           child: Row(
             crossAxisAlignment:
                 compact ? CrossAxisAlignment.center : CrossAxisAlignment.start,
@@ -528,8 +720,7 @@ class _LibraryPageState extends State<LibraryPage> {
                     ),
                     if (!compact && b.pageCount > 0) ...[
                       const SizedBox(height: 4),
-                      LinearProgressIndicator(
-                          value: progress.clamp(0.0, 1.0)),
+                      LinearProgressIndicator(value: progress.clamp(0.0, 1.0)),
                     ],
                     if (!compact && b.tags.isNotEmpty) ...[
                       const SizedBox(height: 6),
@@ -638,12 +829,10 @@ class BookCover extends StatelessWidget {
             return Image.memory(
               bytes,
               fit: BoxFit.cover,
-              cacheWidth:
-                  (w * MediaQuery.devicePixelRatioOf(context)).round(),
+              cacheWidth: (w * MediaQuery.devicePixelRatioOf(context)).round(),
               gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => Icon(
-                  Icons.broken_image_outlined,
-                  color: cs.onSurfaceVariant),
+              errorBuilder: (_, __, ___) =>
+                  Icon(Icons.broken_image_outlined, color: cs.onSurfaceVariant),
             );
           },
         ),

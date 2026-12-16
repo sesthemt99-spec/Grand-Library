@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.18.2';
-const int appBuild = 41;
+const String appVersion = '1.19.0';
+const int appBuild = 42;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.19.0', '웹툰 여백 압축 · 시리즈 묶기 · 2단 보기 · 볼륨 키', [
+    '웹툰 세로 스크롤에서 컷 사이 긴 빈 여백을 줄여 보여 줘요 (끔 · 약하게 · 강하게, 보던 위치 유지) · 2쪽 보기 짝이 어긋나면 "한 쪽 밀기"로 바로 맞추고 작품마다 기억해요',
+    '볼륨 키로 쪽 · 화 · 시리즈 권 넘기기 (위/아래 키 따로 지정, 끄면 평소처럼 음량) · 서재에서 "작품명 1권 · 2권"을 한 시리즈 카드로 묶어 전체 진행률 · 이어보기',
+    '웹 북마크 새 회차를 직접 확인해 N 배지 · "오늘 뭐 볼까?" 무작위 추천 · 태블릿 가로 · 펼친 화면 2단 보기 · 화면별 프리셋에 밝기 · 색온도도 저장',
+  ]),
   PatchNote('1.18.2', '화면 형태별 글자 · 여백 프리셋', [
     '커버(폰 세로) · 폰 가로 · 펼친 화면 · 태블릿 세로/가로를 자동으로 알아채, 화면마다 알맞은 글자 크기 · 줄 간격 · 좌우/위아래 여백을 소설 리더에 적용해요',
     '돌리거나 접고 펴면 잠깐 기다렸다가 마지막 화면 기준으로 바로 바뀌고, 그 화면에서 바꾼 글자 크기 · 여백은 그 화면 설정으로 저장돼 다음에도 그대로',
