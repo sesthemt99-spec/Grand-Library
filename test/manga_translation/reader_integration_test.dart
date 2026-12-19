@@ -210,7 +210,7 @@ void main() {
             .ancestor(of: find.byType(Slider), matching: find.byType(Container))
             .last)
         .top;
-    expect(t.getRect(overlay).bottom, lessThanOrEqualTo(panelTop - 8 + 0.01));
+    expect(t.getRect(overlay).bottom, lessThanOrEqualTo(panelTop - 24 + 0.01));
 
     // M: 메뉴 숨기기 → 작은 쪽 표시(1 / 3)만 남아요
     await t.sendKeyEvent(LogicalKeyboardKey.keyM);
@@ -222,8 +222,57 @@ void main() {
         .ancestor(of: find.text('1 / 3'), matching: find.byType(Container))
         .first);
     final r = t.getRect(overlay);
-    expect(r.bottom, lessThanOrEqualTo(mini.top - 8 + 0.01));
+    expect(r.bottom, lessThanOrEqualTo(mini.top - 24 + 0.01));
     expect(r.bottom, greaterThan(mini.top - 40)); // 빈 공간이 크게 남지 않게
     await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('뷰어: 확정본에 좌표가 있으면 그림 위치에 말풍선 칩', (t) async {
+    // 1쪽에 좌표를 넣은 확정본 (raw/ 는 그대로)
+    final c = sampleChapter(pages: 2);
+    final page1 = (c['pages'] as List).first as Map<String, dynamic>;
+    final lines = [
+      for (final l in page1['lines'] as List)
+        Map<String, dynamic>.from(l as Map)
+    ];
+    lines.first['box'] = [0.1, 0.1, 0.4, 0.9];
+    page1['lines'] = lines;
+    final out = File(p.join(tmp.path, 'MangaTranslate', '다크 개더링', '84화', 'out',
+        'chapter_84_kr.json'));
+    out.writeAsStringSync(jsonEncode(c));
+    await t.runAsync(() => ts.update((s) {
+          s.source = TranslationSourceKind.localFolder;
+          s.localPath = tmp.path;
+        }));
+    // 한 쪽씩 (세로 화면)
+    t.view.physicalSize = const Size(600, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await open(t);
+    for (var i = 0; i < 20; i++) {
+      await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await t.pump();
+    }
+    final chip = find.byKey(const Key('mt-bubble-1-p01-01'));
+    expect(chip, findsOneWidget);
+    final r = t.getRect(chip);
+    // 2x2 그림이 600x900에 contain → 600x600, 위아래 가운데 (y 150~750)
+    expect(r.left, closeTo(60, 0.5));
+    expect(r.top, closeTo(150 + 60, 0.5));
+    // 좌표 없는 줄은 패널에
+    expect(find.text('번역 1-2'), findsOneWidget);
+    // 다시 열기: 그림이 캐시에 있어도 그리는 중에 setState가 겹치지 않아요
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    for (var i = 0; i < 10; i++) {
+      await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await t.pump();
+    }
+    expect(t.takeException(), isNull);
+    expect(find.byKey(const Key('mt-bubble-1-p01-01')), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    expect(Directory(rawDir).listSync().length, 3); // raw 그대로
   });
 }

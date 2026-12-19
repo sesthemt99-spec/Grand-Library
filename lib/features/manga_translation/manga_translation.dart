@@ -22,7 +22,9 @@ export 'ondemand_translator.dart'
         OnDemandErrorCode,
         OnDemandTranslator,
         UnconfiguredTranslator;
-export 'translation_settings.dart' show TranslationSettings;
+export 'bubble_geometry.dart';
+export 'translation_settings.dart'
+    show TranslationSettings, TranslationOverlayMode, OnDemandEngine;
 export 'ui/translation_bottom_sheet.dart';
 export 'ui/translation_overlay.dart';
 export 'ui/translation_link_dialog.dart';
@@ -31,18 +33,23 @@ export 'ui/translation_settings_page.dart';
 class TranslationSession extends ChangeNotifier {
   final ChapterRef ref;
   final TranslationSettings settings;
-  final OnDemandTranslator translator;
+  final OnDemandTranslator? _fixedTranslator;
   final Future<String> Function() _cacheRoot;
+
+  /// 실시간 엔진: 넘겨준 것이 있으면 그것, 없으면 지금 설정(Gemini · 엔진 미설정)
+  OnDemandTranslator get translator =>
+      _fixedTranslator ?? settings.buildTranslator();
   final RemoteTranslationSource Function() _source;
 
   /// [cacheRoot] · [source]는 [start]에서 한 번 정해요 (테스트에서 바꿔 끼우기)
   TranslationSession({
     required this.ref,
     TranslationSettings? settings,
-    this.translator = const UnconfiguredTranslator(),
+    OnDemandTranslator? translator,
     Future<String> Function()? cacheRoot,
     RemoteTranslationSource Function()? source,
   })  : settings = settings ?? TranslationSettings.instance,
+        _fixedTranslator = translator,
         _cacheRoot = cacheRoot ?? translationCacheRoot,
         _source = source ??
             (() => (settings ?? TranslationSettings.instance).buildSource());
@@ -53,7 +60,7 @@ class TranslationSession extends ChangeNotifier {
     String title, {
     TranslationSettings? settings,
     Future<String> Function()? cacheRoot,
-    OnDemandTranslator translator = const UnconfiguredTranslator(),
+    OnDemandTranslator? translator,
   }) {
     final s = settings ?? TranslationSettings.instance;
     if (!s.isConfigured) return null;
@@ -70,7 +77,9 @@ class TranslationSession extends ChangeNotifier {
   MangaSyncService? get sync => _sync;
   OnDemandService? get onDemand => _od;
 
+  /// 화면에 쓰는 확정본 (out/ 에 meta/ 의 좌표를 같은 id로 붙인 것)
   ChapterTranslation? chapter;
+  ChapterTranslation? _out, _meta;
   Glossary? glossary;
   final Map<int, PageTranslation> _onDemandPages = {};
 
@@ -89,10 +98,12 @@ class TranslationSession extends ChangeNotifier {
     final sync = _sync = MangaSyncService(source: _source(), cacheRoot: root);
     _od = OnDemandService(
         cacheRoot: root,
-        translator: translator,
+        translatorOf: () => translator,
         isEnabled: () => settings.onDemand);
     await sync.sweepTemp();
-    chapter = await sync.cachedChapter(ref);
+    _out = await sync.cachedChapter(ref);
+    _meta = await sync.cachedMeta(ref);
+    chapter = _out?.mergeBoxesFrom(_meta);
     glossary = await sync.cachedGlossary(ref.series);
     _notify();
     await refresh();
@@ -108,7 +119,11 @@ class TranslationSession extends ChangeNotifier {
       glossary = g.value ?? glossary;
       glossaryDiff = g.diff;
       final c = await sync.syncChapter(ref);
-      chapter = c.value ?? chapter;
+      _out = c.value ?? _out;
+      // meta/chapter_N.json 은 좌표를 얻으려고 읽기만 해요 (없어도 괜찮아요)
+      final m = await sync.syncMeta(ref);
+      _meta = m.value ?? _meta;
+      chapter = _out?.mergeBoxesFrom(_meta);
       lastStatus = c.status;
       lastError = c.error ?? g.error;
     } finally {

@@ -9,7 +9,7 @@ import 'package:toonhub/features/manga_translation/manga_translation.dart';
 
 import 'fakes.dart';
 
-/// 번역 오버레이도 아래쪽 바(하단 컨트롤 바 · 작은 쪽 표시) + 시스템 하단 영역을 비켜요 (v1.21.3)
+/// 번역 오버레이도 24 + 아래쪽 바(하단 컨트롤 바 · 작은 쪽 표시) + 시스템 하단 영역을 비켜요 (v1.22: 시트와 같은 24)
 void main() {
   late Directory tmp;
   late FakeSource src;
@@ -73,28 +73,33 @@ void main() {
   test('남은 높이 가드: 비율 한도와 남은 높이 중 작은 쪽, 0 아래로는 안 내려감', () {
     expect(
         overlayMaxHeight(
-            available: 915, topInset: 0, bottomInset: 158, factor: 0.35),
+            available: 915, topInset: 0, bottomInset: 182, factor: 0.35),
         closeTo(320.25, 0.01));
     expect(
         overlayMaxHeight(
-            available: 250, topInset: 0, bottomInset: 158, factor: 0.35),
-        76);
+            available: 250, topInset: 0, bottomInset: 182, factor: 0.35),
+        60); // 250 - 8 - (24 + 110 + 48)
     expect(
         overlayMaxHeight(
-            available: 120, topInset: 80, bottomInset: 158, factor: 0.35),
+            available: 120, topInset: 80, bottomInset: 182, factor: 0.35),
         0);
   });
 
   for (final (name, bar, want) in [
-    ('하단 바 표시', const SheetBottomBar(height: 110, visible: true), 110 + 48 + 8),
+    (
+      '하단 바 표시',
+      const SheetBottomBar(height: 110, visible: true),
+      24 + 110 + 48
+    ),
     (
       '메뉴 숨김(작은 쪽 표시)',
       const SheetBottomBar(height: 30, visible: true),
-      30 + 48 + 8
+      24 + 30 + 48
     ),
-    ('바 없음', SheetBottomBar.none, 48 + 8),
+    ('바 없음', SheetBottomBar.none, 24 + 48),
   ]) {
-    testWidgets('폰 $name: 패널 아래 = 화면 아래 - ${want.toInt()}', (t) async {
+    testWidgets('폰 $name: 패널 아래 = 화면 아래 - (24 + 바 + 시스템 영역) = ${want.toInt()}',
+        (t) async {
       await pumpOverlay(t, const Size(412, 915), 48, bar: bar);
       expect(panel(t, 'mt-overlay-phone').bottom, closeTo(915.0 - want, 0.01));
     });
@@ -104,7 +109,7 @@ void main() {
     await pumpOverlay(t, const Size(766, 766), 24,
         bar: const SheetBottomBar(height: 110, visible: true));
     final r = panel(t, 'mt-overlay-tablet');
-    expect(r.bottom, closeTo(766.0 - (110 + 24 + 8), 0.01));
+    expect(r.bottom, closeTo(766.0 - (24 + 110 + 24), 0.01));
     expect(r.height, lessThanOrEqualTo(766 * 0.3 + 0.01));
   });
 
@@ -112,7 +117,7 @@ void main() {
     await pumpOverlay(t, const Size(1200, 800), 24,
         top: 80, bar: const SheetBottomBar(height: 110, visible: true));
     final r = panel(t, 'mt-overlay-wide');
-    expect(r.bottom, closeTo(800.0 - (110 + 24 + 8), 0.01));
+    expect(r.bottom, closeTo(800.0 - (24 + 110 + 24), 0.01));
     expect(r.top, greaterThanOrEqualTo(80 + 8 - 0.01));
     expect(r.width, 360);
   });
@@ -132,7 +137,7 @@ void main() {
           : 'mt-overlay-tablet';
       final r = panel(t, key);
       final barTop = size.height - 110 - 48;
-      expect(r.bottom, lessThanOrEqualTo(barTop - 8 + 0.01));
+      expect(r.bottom, lessThanOrEqualTo(barTop - 24 + 0.01));
       expect(r.top, greaterThanOrEqualTo(-0.01));
       final last = find.text('긴 대사 40');
       await t.scrollUntilVisible(last, 60,

@@ -78,6 +78,8 @@ class TranslationCachePaths {
 
   File glossary(String series) =>
       File(p.join(root, safeName(series), 'meta', 'glossary.json'));
+  File meta(ChapterRef r) => File(p.join(root, safeName(r.series),
+      safeName(r.chapterFolder), 'meta', 'chapter_${r.chapter}.json'));
   File chapter(ChapterRef r) => File(p.join(root, safeName(r.series),
       safeName(r.chapterFolder), 'out', 'chapter_${r.chapter}_kr.json'));
   Directory get onDemandDir => Directory(p.join(root, 'ondemand_cache'));
@@ -135,6 +137,10 @@ class MangaSyncService {
       paths.chapter(ref),
       (j) => ChapterTranslation.fromJson(j, series: ref.series));
 
+  Future<ChapterTranslation?> cachedMeta(ChapterRef ref) => _readJson(
+      paths.meta(ref),
+      (j) => ChapterTranslation.fromJson(j, series: ref.series));
+
   Future<Glossary?> cachedGlossary(String series) =>
       _readJson(paths.glossary(series), Glossary.fromJson);
 
@@ -168,6 +174,19 @@ class MangaSyncService {
       if (r.status != SyncStatus.notFound) return last;
     }
     return last!;
+  }
+
+  /// 작업용 메타 (좌표용, 읽기 전용)
+  Future<SyncResult<ChapterTranslation>> syncMeta(ChapterRef ref) async {
+    final r = await _dedupe(
+        'meta:${ref.metaPath}',
+        () => _syncFile<ChapterTranslation>(
+              rel: ref.metaPath,
+              target: paths.meta(ref),
+              parse: (j) => ChapterTranslation.fromJson(j, series: ref.series),
+              updatedAt: (c) => c.updatedAt,
+            ));
+    return SyncResult(r.status, r.value as ChapterTranslation?, error: r.error);
   }
 
   Future<SyncResult<Glossary>> syncGlossary(String series) async {

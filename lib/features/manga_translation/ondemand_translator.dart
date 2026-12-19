@@ -29,7 +29,16 @@ enum OnDemandErrorCode {
   engineFailed,
 
   /// 캐시에 쓰지 못함
-  storage;
+  storage,
+
+  /// 호출 제한(429) — [OnDemandFailure.retryAt]까지 쉬어요
+  rateLimited,
+
+  /// 키 · 모델이 틀림 (400 · 401 · 403 · 404)
+  engineRejected,
+
+  /// 다른 쪽을 번역하는 중 (한 번에 1장만)
+  busy;
 
   String get message => switch (this) {
         disabled => '실시간 번역이 꺼져 있어요 (설정 > 만화 번역)',
@@ -37,13 +46,32 @@ enum OnDemandErrorCode {
         noImage => '이 쪽의 그림을 읽지 못했어요',
         engineFailed => '번역하지 못했어요. 잠시 뒤 다시 시도해 주세요',
         storage => '번역 결과를 저장하지 못했어요',
+        rateLimited => '요청이 많아 잠시 쉬어요 (무료 등급 속도 제한)',
+        engineRejected => 'API 키 또는 모델 ID를 확인해 주세요',
+        busy => '다른 쪽을 번역하는 중이에요. 끝난 뒤 눌러 주세요',
       };
 }
 
 class OnDemandFailure implements Exception {
   final OnDemandErrorCode code;
   final String detail;
-  const OnDemandFailure(this.code, [this.detail = '']);
+
+  /// [OnDemandErrorCode.rateLimited]일 때 다시 해도 되는 시각
+  final DateTime? retryAt;
+  const OnDemandFailure(this.code, [this.detail = '', this.retryAt]);
+
+  /// 화면에 보일 문구 (쉬는 중이면 남은 초까지)
+  String userMessage(DateTime now) {
+    final at = retryAt;
+    if (code == OnDemandErrorCode.rateLimited &&
+        at != null &&
+        at.isAfter(now)) {
+      final sec = (at.difference(now).inMilliseconds / 1000).ceil();
+      return '${code.message} · $sec초 뒤 다시';
+    }
+    return code.message;
+  }
+
   @override
   String toString() =>
       'OnDemandFailure(${code.name}${detail.isEmpty ? '' : ': $detail'})';
@@ -95,7 +123,10 @@ class UnconfiguredTranslator implements OnDemandTranslator {
 
 class OnDemandService {
   final TranslationCachePaths paths;
-  final OnDemandTranslator translator;
+  final OnDemandTranslator Function() _translatorOf;
+
+  /// 지금 설정의 엔진 (설정을 바꾸면 다음 요청부터 반영)
+  OnDemandTranslator get translator => _translatorOf();
 
   /// 설정의 '실시간 보조 번역' 스위치 (기본 false)
   final bool Function() isEnabled;
@@ -103,13 +134,21 @@ class OnDemandService {
 
   OnDemandService({
     required String cacheRoot,
-    required this.translator,
+    OnDemandTranslator? translator,
+    OnDemandTranslator Function()? translatorOf,
     required this.isEnabled,
     DateTime Function()? now,
   })  : paths = TranslationCachePaths(cacheRoot),
+        _translatorOf = translatorOf ??
+            (() => translator ?? const UnconfiguredTranslator()),
         now = now ?? DateTime.now;
 
-  final Map<String, Future<PageTranslation>> _inflight = {};
+  /// 지금 번역 중인 쪽 (한 번에 1장만 — 무료 등급 속도 제한 대비)
+  String? _runningKey;
+  Future<PageTranslation>? _running;
+
+  /// 429를 받으면 이 시각까지 엔진을 부르지 않아요
+  DateTime? cooldownUntil;
 
   /// 엔진을 실제로 부른 횟수 (테스트 · 진단용)
   int calls = 0;
@@ -146,12 +185,21 @@ class OnDemandService {
       throw const OnDemandFailure(OnDemandErrorCode.engineNotConfigured);
     }
     final key = '${ref.encode()}#$page';
-    final running = _inflight[key];
-    if (running != null) return running;
+    // 같은 쪽을 또 누르면 그 요청을 같이 기다리고, 다른 쪽이면 끝날 때까지 막아요
+    if (_running != null) {
+      if (_runningKey == key) return _running!;
+      throw const OnDemandFailure(OnDemandErrorCode.busy);
+    }
+    final until = cooldownUntil;
+    if (until != null && now().isBefore(until)) {
+      throw OnDemandFailure(OnDemandErrorCode.rateLimited, '', until);
+    }
+    _runningKey = key;
     final fut = _run(ref, page, loadImage, rawFile, glossary).whenComplete(() {
-      _inflight.remove(key); // 지운 Future를 돌려주면 자기 자신을 기다려요
+      _running = null;
+      _runningKey = null; // 지운 Future를 돌려주면 자기 자신을 기다려요
     });
-    return _inflight[key] = fut;
+    return _running = fut;
   }
 
   Future<PageTranslation> _run(
@@ -170,11 +218,15 @@ class OnDemandService {
       throw const OnDemandFailure(OnDemandErrorCode.noImage);
     }
     calls++;
+    final translator = this.translator;
     final PageTranslation raw;
     try {
       raw = await translator.translatePage(OnDemandRequest(
           ref: ref, page: page, image: image, rawFile: rawFile, glossary: g));
-    } on OnDemandFailure {
+    } on OnDemandFailure catch (e) {
+      if (e.code == OnDemandErrorCode.rateLimited) {
+        cooldownUntil = e.retryAt ?? now().add(const Duration(seconds: 60));
+      }
       rethrow;
     } catch (e) {
       throw OnDemandFailure(OnDemandErrorCode.engineFailed, '$e');
