@@ -39,6 +39,9 @@ class TranslationOverlay extends StatefulWidget {
   /// 쪽을 넘기는 도중이면 false → 말풍선을 잠시 숨겨요
   final bool stable;
 
+  /// 번역이 없는 쪽에 "실시간 번역" 버튼을 보여 줄 때 (실시간 보조 번역이 켜져 있을 때만)
+  final void Function(VisiblePage page)? onRequestOnDemand;
+
   const TranslationOverlay({
     super.key,
     required this.session,
@@ -48,6 +51,7 @@ class TranslationOverlay extends StatefulWidget {
     this.slots = const [],
     this.transform,
     this.stable = true,
+    this.onRequestOnDemand,
   });
 
   @override
@@ -87,9 +91,18 @@ class _TranslationOverlayState extends State<TranslationOverlay> {
           final mode = session.settings.overlayMode;
           final bubbles = <BubblePage>[];
           final panel = <PageTranslation>[];
+          // 번역이 하나도 없는 쪽: 실시간 보조 번역이 켜져 있으면 바로 누를 버튼
+          final ask = <VisiblePage>[];
           for (final v in pages) {
             final pt = session.pageFor(v.index, fileName: v.fileName);
-            if (pt == null) continue;
+            if (pt == null) {
+              if (widget.onRequestOnDemand != null &&
+                  session.settings.onDemand &&
+                  session.canAskOnDemand(v.index, fileName: v.fileName)) {
+                ask.add(v);
+              }
+              continue;
+            }
             final slot =
                 widget.slots.where((s) => s.index == v.index).firstOrNull;
             final size = slot?.imageSize;
@@ -116,7 +129,9 @@ class _TranslationOverlayState extends State<TranslationOverlay> {
               if (rest.isNotEmpty) panel.add(pt.copyWith(lines: rest));
             }
           }
-          if (bubbles.isEmpty && panel.isEmpty) return const SizedBox.shrink();
+          if (bubbles.isEmpty && panel.isEmpty && ask.isEmpty) {
+            return const SizedBox.shrink();
+          }
           final numbered = mode == TranslationOverlayMode.badges;
           return Stack(children: [
             if (bubbles.isNotEmpty)
@@ -128,19 +143,27 @@ class _TranslationOverlayState extends State<TranslationOverlay> {
                   mode: mode,
                 ),
               ),
-            if (panel.isNotEmpty)
-              Positioned.fill(child: _panelLayout(panel, numbered: numbered)),
+            if (panel.isNotEmpty || ask.isNotEmpty)
+              Positioned.fill(
+                  child: _panelLayout(panel, numbered: numbered, ask: ask)),
           ]);
         },
       );
 
-  Widget _panelLayout(List<PageTranslation> shown, {bool numbered = false}) =>
+  Widget _panelLayout(List<PageTranslation> shown,
+          {bool numbered = false, List<VisiblePage> ask = const []}) =>
       LayoutBuilder(builder: (context, c) {
         final layout = translationLayoutFor(c.maxWidth);
         // 아래 = 24 + 떠 있는 바(보일 때) + 시스템 하단 영역 — 보기 설정 · 번역 시트와 같은 계산
         final bottom = viewerBottomGap(context, widget.bottomBar);
-        final body =
-            _Panel(pages: shown, multi: pages.length > 1, numbered: numbered);
+        final body = _Panel(
+          pages: shown,
+          multi: pages.length > 1,
+          numbered: numbered,
+          ask: ask,
+          requesting: session.requesting,
+          onAsk: widget.onRequestOnDemand,
+        );
         switch (layout) {
           case TranslationLayout.wide:
             final h = overlayMaxHeight(
@@ -192,8 +215,17 @@ class _Panel extends StatelessWidget {
 
   /// 컷 번호 배지 모드: 줄 앞에 배지와 같은 번호
   final bool numbered;
-  const _Panel(
-      {required this.pages, required this.multi, this.numbered = false});
+  final List<VisiblePage> ask;
+  final Set<int> requesting;
+  final void Function(VisiblePage)? onAsk;
+  const _Panel({
+    required this.pages,
+    required this.multi,
+    this.numbered = false,
+    this.ask = const [],
+    this.requesting = const {},
+    this.onAsk,
+  });
 
   @override
   Widget build(BuildContext context) => Material(
@@ -228,6 +260,31 @@ class _Panel extends StatelessWidget {
               if (multi && pt != pages.last)
                 const Divider(color: Colors.white24),
             ],
+            for (final v in ask)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: requesting.contains(v.index)
+                    ? Row(children: [
+                        const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white70)),
+                        const SizedBox(width: 8),
+                        Text('${v.index + 1}쪽 번역 중…',
+                            style: const TextStyle(color: Colors.white70)),
+                      ])
+                    : OutlinedButton.icon(
+                        key: Key('mt-overlay-ask-${v.index}'),
+                        style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white38),
+                            visualDensity: VisualDensity.compact),
+                        onPressed: onAsk == null ? null : () => onAsk!(v),
+                        icon: const Icon(Icons.bolt, size: 16),
+                        label: Text('${v.index + 1}쪽 실시간 번역 (1장)'),
+                      ),
+              ),
           ],
         ),
       );

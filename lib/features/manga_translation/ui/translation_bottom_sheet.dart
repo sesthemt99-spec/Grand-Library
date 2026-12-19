@@ -82,15 +82,13 @@ class _TranslationBottomSheetState extends State<TranslationBottomSheet> {
   final Map<int, ({String text, bool error})> _status = {};
 
   /// 지금 요청을 막는 이유 (없으면 null)
-  String? _blockedReason() => !s.onDemandEnabled
-      ? '실시간 보조 번역이 꺼져 있어요'
-      : !s.engineConfigured &&
-              s.settings.geminiApiKey.isNotEmpty &&
-              !s.settings.geminiEnabled
-          ? 'Gemini 실시간 API가 꺼져 있어요 (보기 설정 · 설정 > 만화 번역에서 켜기, 키는 그대로)'
-          : !s.engineConfigured
-              ? '번역 엔진이 준비되지 않았어요 (${s.engineLabel}) · 설정 > 만화 번역 > 실시간 엔진에서 Gemini와 API 키를 넣어 주세요'
-              : null;
+  /// 지금 요청을 막는 이유 (없으면 null) — 설정의 판단과 같은 문구
+  String? _blockedReason() {
+    if (!s.onDemandEnabled) return '실시간 보조 번역이 꺼져 있어요';
+    if (s.engineConfigured) return null; // 엔진이 준비됨 (테스트용 엔진 포함)
+    return s.settings.onDemandBlockReason() ??
+        '번역 엔진이 준비되지 않았어요 (${s.engineLabel})';
+  }
 
   void _show(int index, String text, {required bool error}) {
     if (!mounted) return;
