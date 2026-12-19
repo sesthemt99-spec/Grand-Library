@@ -73,6 +73,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (tr != null) unawaited(tr.start());
   }
 
+  Widget _statusBadge() => TranslationStatusBadge(
+        session: _tr!,
+        pages: [for (final v in _visiblePages) v.index],
+        onOpenSheet: _openTranslation,
+        onOpenSettings: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+                builder: (_) => const TranslationSettingsPage())),
+      );
+
   /// 지금 보이는 쪽들 (2쪽 펼침이면 두 쪽)
   List<VisiblePage> get _visiblePages => [
         for (final i in _byUnit ? _spreads[_curUnit] : [_page])
@@ -854,6 +863,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       ),
                     ),
                   if (_ui) _bottomPanel() else _miniStatus(),
+                  // 메뉴를 숨겨도 위쪽 띠(상태 표시줄 바로 아래)에 1줄 상태 배지만
+                  if (!_ui && _tr != null)
+                    Positioned(
+                      top: MediaQuery.paddingOf(context).top + 4,
+                      right: 8,
+                      child: _statusBadge(),
+                    ),
                 ]);
               }),
             ),
@@ -866,8 +882,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
   PreferredSizeWidget _appBar() => AppBar(
         backgroundColor: Colors.black54,
         foregroundColor: Colors.white,
-        title: Text(widget.book.title,
-            maxLines: 1, overflow: TextOverflow.ellipsis),
+        // 제목 옆에 1줄 번역 상태 배지만 (긴 설명 · 토글은 시트로)
+        title: Row(children: [
+          Flexible(
+            child: Text(widget.book.title,
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          if (_tr != null) ...[
+            const SizedBox(width: 8),
+            _statusBadge(),
+          ],
+        ]),
         actions: [
           if (_tr != null || TranslationSettings.instance.isConfigured)
             IconButton(
@@ -888,7 +913,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
             onPressed: () => showQuickAssistSheet(context,
                 showReaderOptions: true,
                 bottomBarVisible: _ui,
-                bottomBarHeight: _bottomBarHeight()),
+                bottomBarHeight: _bottomBarHeight(),
+                // 번역 · API 묶음 (설정 · 번역 시트와 같은 설정을 바꿔요)
+                footer: const TranslationQuickSection()),
           ),
         ],
       );

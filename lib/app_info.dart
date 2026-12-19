@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.22.1';
-const int appBuild = 61;
+const String appVersion = '1.23.0';
+const int appBuild = 62;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,10 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.23.0', '보기 설정에 번역 · API 묶음 · 1줄 상태 배지', [
+    '이미지 뷰어의 보기 설정 시트 맨 아래(끝에 닿으면 반복 다음)에 번역 · API 묶음: 그림 위에 번역 보기 · 표시 방식 · 실시간 보조 번역 · Google Drive 연동 · Gemini 실시간 API — 만화 번역 시트 · 설정 화면과 서로 맞춰지고, API를 꺼도 폴더 · 키는 그대로 두고 호출만 멈춰요',
+    '위쪽 띠에는 1줄 상태 배지만 (실시간 · 미확정, 429, HTTP 404, 동기화 오류) — 누르면 번역 시트나 설정 · 진단으로 가고, 보일 것이 없거나 번역 보기가 꺼져 있으면 숨겨요',
+  ]),
   PatchNote('1.22.1', '실시간 번역 버튼 무반응 수정', [
     '"실시간 번역 (1장)"이 꺼져 있거나 엔진이 준비되지 않았을 때 누르면 아무 일도 없던 문제 — 이제 이유를 버튼 아래 · 스낵바로 바로 알려 주고, 시트 안에서 실시간 번역을 켤 수 있어요 · Gemini를 고르고 키를 넣으면 실시간 번역이 자동으로 켜져요',
     'Gemini 응답 결과를 숨기지 않아요: HTTP 400 · 403 · 404 · 429 · 시간 초과 · 응답 해석 실패를 그대로 보여 주고, 성공하면 받은 줄 수 · 말풍선 위치 수를 알려 줘요 · 저장된 결과는 "다시 번역"으로 새로 받을 수 있어요',

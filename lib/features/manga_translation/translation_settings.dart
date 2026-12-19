@@ -64,6 +64,12 @@ class TranslationSettings extends ChangeNotifier {
   /// 뷰어에서 번역 오버레이를 켜 둘지
   bool overlay = true;
 
+  /// Google Drive · 동기화 폴더 연동 (끄면 원격을 부르지 않고 저장된 번역만, 폴더 · 키 설정은 그대로)
+  bool remoteEnabled = true;
+
+  /// Gemini 실시간 API 켜짐 (끄면 호출만 멈추고 키는 그대로)
+  bool get geminiEnabled => engine == OnDemandEngine.gemini;
+
   /// 실시간 보조 번역 (기본 꺼짐)
   bool onDemand = false;
 
@@ -122,6 +128,7 @@ class TranslationSettings extends ChangeNotifier {
     driveFolderId = sp.getString('${ns}drive_folder_id') ?? '';
     driveApiKey = sp.getString('${ns}drive_api_key') ?? '';
     overlay = sp.getBool('${ns}overlay') ?? true;
+    remoteEnabled = sp.getBool('${ns}remote_enabled') ?? true;
     onDemand = sp.getBool('${ns}ondemand') ?? false;
     final e = sp.getString('${ns}engine');
     engine = OnDemandEngine.values
@@ -158,6 +165,7 @@ class TranslationSettings extends ChangeNotifier {
     await sp.setString('${ns}drive_folder_id', driveFolderId);
     await sp.setString('${ns}drive_api_key', driveApiKey);
     await sp.setBool('${ns}overlay', overlay);
+    await sp.setBool('${ns}remote_enabled', remoteEnabled);
     await sp.setBool('${ns}ondemand', onDemand);
     await sp.setString('${ns}engine', engine.name);
     await sp.setString('${ns}gemini_api_key', geminiApiKey);
@@ -187,6 +195,7 @@ class TranslationSettings extends ChangeNotifier {
     source = TranslationSourceKind.none;
     localPath = driveFolderId = driveApiKey = '';
     overlay = true;
+    remoteEnabled = true;
     onDemand = false;
     engine = OnDemandEngine.none;
     geminiApiKey = '';

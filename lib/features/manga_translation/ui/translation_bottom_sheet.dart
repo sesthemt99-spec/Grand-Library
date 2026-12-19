@@ -61,6 +61,7 @@ class _TranslationBottomSheetState extends State<TranslationBottomSheet> {
   TranslationSession get s => widget.session;
 
   String _syncLabel() {
+    if (!s.settings.remoteEnabled) return 'Drive 연동 꺼짐 · 저장된 번역만';
     if (s.syncing) return '동기화 중…';
     final e = s.lastError;
     if (e != null) return e.code.message;
@@ -83,9 +84,13 @@ class _TranslationBottomSheetState extends State<TranslationBottomSheet> {
   /// 지금 요청을 막는 이유 (없으면 null)
   String? _blockedReason() => !s.onDemandEnabled
       ? '실시간 보조 번역이 꺼져 있어요'
-      : !s.engineConfigured
-          ? '번역 엔진이 준비되지 않았어요 (${s.engineLabel}) · 설정 > 만화 번역 > 실시간 엔진에서 Gemini와 API 키를 넣어 주세요'
-          : null;
+      : !s.engineConfigured &&
+              s.settings.geminiApiKey.isNotEmpty &&
+              !s.settings.geminiEnabled
+          ? 'Gemini 실시간 API가 꺼져 있어요 (보기 설정 · 설정 > 만화 번역에서 켜기, 키는 그대로)'
+          : !s.engineConfigured
+              ? '번역 엔진이 준비되지 않았어요 (${s.engineLabel}) · 설정 > 만화 번역 > 실시간 엔진에서 Gemini와 API 키를 넣어 주세요'
+              : null;
 
   void _show(int index, String text, {required bool error}) {
     if (!mounted) return;
