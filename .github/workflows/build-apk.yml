@@ -161,6 +161,10 @@ jobs:
       - name: In-app update install support
         run: python3 tool/android_update_install.py android
 
+      # 서재 '이미지 폴더 열기': 다른 앱이 저장한 그림을 읽는 사진 권한 (13+ READ_MEDIA_IMAGES, 12 이하 READ_EXTERNAL_STORAGE)
+      - name: Media read permission (image folders)
+        run: python3 tool/android_media_permission.py android
+
       - name: Launcher icon (Grand Library, all densities + adaptive)
         run: |
           cp -r branding/android/res/. android/app/src/main/res/
@@ -255,12 +259,13 @@ jobs:
           fi
 
       # 설치 권한 · FileProvider 가 실제 APK 에 들어갔는지 (패키지명 = authority 접두어)
-      - name: Verify install permission and FileProvider authority
+      - name: Verify install permission, FileProvider authority and media read permission
         run: |
           apk=build/app/outputs/flutter-apk/app-release.apk
           aapt2=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2
           "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$RUNNER_TEMP/manifest.txt"
           python3 tool/verify_release_assets.py manifest "$RUNNER_TEMP/manifest.txt" --package com.toonhub.toonhub
+          python3 tool/android_media_permission.py verify "$RUNNER_TEMP/manifest.txt"
 
       - name: Remove signing files
         if: always()

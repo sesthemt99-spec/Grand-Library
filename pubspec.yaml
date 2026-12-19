@@ -1,7 +1,7 @@
 name: toonhub
 description: 여러 웹툰·만화 서비스를 한 곳에서 보는 크로스플랫폼 뷰어
 publish_to: 'none'
-version: 1.20.1+49
+version: 1.21.0+50
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -24,6 +24,7 @@ dependencies:
   xml: ^6.5.0            # EPUB container/OPF/목차 읽기 (MIT)
   html: ^0.15.4          # EPUB 본문(XHTML) → 문단 (BSD-3)
   cp949_codec: ^1.0.2    # TXT 한글 인코딩(EUC-KR/CP949) 폴백 (BSD-3)
+  permission_handler: ^13.1.1
 
 dev_dependencies:
   flutter_test:

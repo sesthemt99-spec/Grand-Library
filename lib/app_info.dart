@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.20.1';
-const int appBuild = 49;
+const String appVersion = '1.21.0';
+const int appBuild = 50;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,10 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.21.0', '이미지 폴더 사진 접근 권한', [
+    '서재 > 이미지 폴더 열기에서 Drive · 내 파일 등 다른 앱이 저장한 그림도 읽도록 사진 접근 권한을 물어요 (Android 13+ "사진 및 동영상", 12 이하 "파일 및 미디어") — 그림은 읽기만 해요',
+    '거부하면 다시 허용 · 설정 열기 · ZIP · CBZ로 열기를 안내하고, 설정에서 허용하고 돌아오면 그 폴더를 바로 열어요 · "선택한 사진만"이면 일부만 보인다고 알려 줘요',
+  ]),
   PatchNote('1.20.1', 'fix(reader): 그림 0장 폴더를 열면 회색 빈 화면 — initState clamp 예외 (v1.20.1+49)', [
     'PR #34: fix(reader): 그림 0장 폴더를 열면 회색 빈 화면 — initState clamp 예외 (v1.20.1+49)',
     'fix(reader): 쪽 0개 책을 열면 회색 화면 — initState clamp(0, -1) 예외 (v1.20.0+48)',
