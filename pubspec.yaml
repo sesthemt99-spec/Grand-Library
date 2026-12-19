@@ -24,7 +24,7 @@ dependencies:
   xml: ^6.5.0            # EPUB container/OPF/목차 읽기 (MIT)
   html: ^0.15.4          # EPUB 본문(XHTML) → 문단 (BSD-3)
   cp949_codec: ^1.0.2    # TXT 한글 인코딩(EUC-KR/CP949) 폴백 (BSD-3)
-  permission_handler: ^13.1.1
+  permission_handler: ">=12.0.1 <13.0.0" # 사진 접근 권한 (MIT) · 13.x 는 compileSdk 37 필요해 CI 빌드 실패
 
 dev_dependencies:
   flutter_test:
