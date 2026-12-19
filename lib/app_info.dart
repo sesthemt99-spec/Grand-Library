@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.21.0';
-const int appBuild = 51;
+const String appVersion = '1.21.1';
+const int appBuild = 52;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,10 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.21.1', '뷰어 보기 설정 시트 아래가 가려지던 문제', [
+    '이미지 뷰어의 보기 설정 시트 아래쪽("끝에 닿으면 반복" 등)이 하단 바 · 시스템 내비게이션 바에 가려지던 문제를 고쳤어요 — 하단 바가 보이면 그 높이만큼, 숨기면 시스템 영역만큼만 여백을 둬요',
+    '가로 폰 · 접힌 폴더블처럼 낮은 화면에서도 시트 안을 스크롤해 맨 아래 항목까지 누를 수 있어요',
+  ]),
   PatchNote('1.21.0', '이미지 폴더 사진 접근 권한', [
     '서재 > 이미지 폴더 열기에서 Drive · 내 파일 등 다른 앱이 저장한 그림도 읽도록 사진 접근 권한을 물어요 (Android 13+ "사진 및 동영상", 12 이하 "파일 및 미디어") — 그림은 읽기만 해요',
     '거부하면 다시 허용 · 설정 열기 · ZIP · CBZ로 열기를 안내하고, 설정에서 허용하고 돌아오면 그 폴더를 바로 열어요 · "선택한 사진만"이면 일부만 보인다고 알려 줘요',
