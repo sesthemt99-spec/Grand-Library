@@ -29,6 +29,8 @@ import '../update/update_flow.dart';
 import 'about_screen.dart';
 import 'adblock_rules_sheet.dart';
 import 'display_presets_screen.dart';
+import '../features/manga_translation/translation_settings.dart';
+import '../features/manga_translation/ui/translation_settings_page.dart';
 
 /// 모든 설정을 다섯 갈래로 묶은 화면.
 /// ① 읽기 · 뷰어(만화 · 웹툰) ② 소설 리더 ③ 조작 · 입력 ④ 웹 브라우저 · 차단 ⑤ 서재 · 데이터 · 보안.
@@ -522,6 +524,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   : '앞장은 마지막 쪽, 뒷장은 첫 쪽에서 멈춰요'),
               value: s.autoTurnLoop,
               onChanged: (v) => s.update((s) => s.autoTurnLoop = v),
+            ),
+          ),
+          _Entry(
+            '만화 번역 Drive 동기화 로컬 폴더 용어집 확정 번역 실시간 보조 번역 오버레이 translate',
+            ListTile(
+              key: const Key('settings-manga-translation'),
+              leading: const Icon(Icons.translate),
+              title: const Text('만화 번역'),
+              subtitle: Text(TranslationSettings.instance.isConfigured
+                  ? '${TranslationSettings.instance.source.label} · '
+                      '실시간 보조 ${TranslationSettings.instance.onDemand ? '켬' : '끔'}'
+                  : 'MangaTranslate 폴더의 확정 번역을 뷰어에 겹쳐 보여요 (꺼짐)'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => const TranslationSettingsPage())),
             ),
           ),
           _Entry(

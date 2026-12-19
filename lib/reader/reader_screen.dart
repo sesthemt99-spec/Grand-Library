@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../assist/assist_overlay.dart';
+import '../features/manga_translation/manga_translation.dart';
 import '../assist/display_filter.dart';
 import '../novel/book_spread.dart';
 import 'local_book.dart';
@@ -61,6 +62,41 @@ class _ReaderScreenState extends State<ReaderScreen> {
   double _turnProgress = 0; // 다음 넘김까지 0 → 1
 
   int get _count => widget.book.pages.length;
+
+  // ---------- 만화 번역 (lib/features/manga_translation) ----------
+  TranslationSession? _tr;
+
+  void _startTranslation() {
+    _tr?.dispose();
+    _tr = TranslationSession.maybeFor(widget.book.path, widget.book.title);
+    final tr = _tr;
+    if (tr != null) unawaited(tr.start());
+  }
+
+  /// 지금 보이는 쪽들 (2쪽 펼침이면 두 쪽)
+  List<VisiblePage> get _visiblePages => [
+        for (final i in _byUnit ? _spreads[_curUnit] : [_page])
+          if (i >= 0 && i < _count)
+            VisiblePage(i, widget.book.pages[i].file?.uri.pathSegments.last),
+      ];
+
+  Future<Uint8List?> _pageBytes(int i) async {
+    final pg = widget.book.pages[i];
+    return pg.bytes ?? await pg.file?.readAsBytes();
+  }
+
+  Future<void> _openTranslation() async {
+    if (_tr == null) {
+      final ref = await showChapterLinkDialog(context,
+          bookPath: widget.book.path, title: widget.book.title);
+      if (ref == null || !mounted) return;
+      setState(_startTranslation);
+    }
+    final tr = _tr;
+    if (tr == null || !mounted) return;
+    await showTranslationBottomSheet(context,
+        session: tr, pages: _visiblePages, loadImage: _pageBytes);
+  }
 
   /// 이 작품의 읽기 방향 (작품별로 저장, 없으면 기본 방향)
   late ReadDirection _dir = s.directionFor(widget.book.path);
@@ -177,10 +213,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (!_paged) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _jumpVertical(_page));
     }
+    if (_count > 0) _startTranslation();
   }
 
   @override
   void dispose() {
+    _tr?.dispose();
     s.saveLastPage(widget.book.path, _page);
     s.removeListener(_onSettings);
     _autoTimer?.cancel();
@@ -736,6 +774,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     ),
                   ),
                   const Positioned.fill(child: NightFilterOverlay()),
+                  if (_tr != null)
+                    Positioned.fill(
+                      child: TranslationOverlay(
+                        session: _tr!,
+                        pages: _visiblePages,
+                        bottomInset: _ui ? 120 : 28,
+                        topInset: _ui
+                            ? kToolbarHeight + MediaQuery.paddingOf(context).top
+                            : 0,
+                      ),
+                    ),
                   if (_ui) _bottomPanel() else _miniStatus(),
                 ]);
               }),
@@ -752,6 +801,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
         title: Text(widget.book.title,
             maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          if (_tr != null || TranslationSettings.instance.isConfigured)
+            IconButton(
+              key: const Key('reader-translation'),
+              tooltip: '번역',
+              icon: const Icon(Icons.translate),
+              onPressed: _openTranslation,
+            ),
           IconButton(
             tooltip: _paged ? '세로 스크롤로 보기' : '페이지로 보기',
             icon: Icon(_paged ? Icons.view_day_outlined : Icons.auto_stories),

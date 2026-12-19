@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.19.1';
-const int appBuild = 45;
+const String appVersion = '1.20.0';
+const int appBuild = 46;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.20.0', '만화 번역 동기화 · 실시간 보조 번역', [
+    'MangaTranslate 폴더(로컬 동기화 폴더 · 공유 Drive 폴더)의 확정 번역과 시리즈 용어집을 읽어 와 뷰어 그림 위에 번역을 보여 줘요 — 원본과 Drive 파일은 읽기만 해요',
+    '저장된 번역을 먼저 보여 주고 바뀐 파일만 새로 받아요 (수정 시각 · updated_at 비교, 받는 도중 끊겨도 예전 번역 유지) · 폰은 아래, 태블릿은 가운데, 넓은 화면(840dp 이상)은 오른쪽 패널',
+    '확정 번역이 없는 쪽은 실시간 보조 번역을 1장씩 직접 요청할 수 있어요 (기본 꺼짐, "실시간 · 미확정" 표시, 기기에만 저장) · 이번 버전은 엔진 미설정 상태',
+  ]),
   PatchNote('1.19.1', '업데이트 무결성 · 이어받기 · 호출 제한 보강', [
     '받은 업데이트는 SHA-256 확인값이 있고 맞을 때만 설치 준비 — 확인값이 없거나 다르면 받은 파일을 바로 지워요',
     '끊긴 다운로드는 이어받고(Range), 앱을 켜면 오래된 받다 만 파일 · 지난 APK를 정리해요 · 확인 · 받기 · 설치 상태는 회전하거나 2단 보기를 바꿔도 그대로',

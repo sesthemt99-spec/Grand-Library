@@ -1,0 +1,143 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../manga_translation.dart';
+
+export 'ondemand_badge.dart';
+
+/// 지금 화면에 보이는 쪽 (0부터) + 원본 파일 이름
+class VisiblePage {
+  final int index;
+  final String? fileName;
+  const VisiblePage(this.index, [this.fileName]);
+}
+
+/// 그림 위 번역 패널. 번역 파일에 말풍선 좌표가 없어서 말풍선 위에 겹치지 않고 패널로 보여 줘요.
+/// - 폰: 아래쪽 패널 (메뉴가 보이면 그 위로)
+/// - 태블릿: 아래쪽 가운데, 최대 폭 560
+/// - 넓은 화면(840dp 이상, PC): 오른쪽 세로 패널 폭 360
+/// 패널 밖은 터치가 그대로 그림으로 가요.
+class TranslationOverlay extends StatefulWidget {
+  final TranslationSession session;
+  final List<VisiblePage> pages;
+
+  /// 아래 메뉴 높이 (메뉴가 보일 때)
+  final double bottomInset;
+
+  /// 위 앱 바 높이 (넓은 화면 패널용)
+  final double topInset;
+
+  const TranslationOverlay({
+    super.key,
+    required this.session,
+    required this.pages,
+    this.bottomInset = 0,
+    this.topInset = 0,
+  });
+
+  @override
+  State<TranslationOverlay> createState() => _TranslationOverlayState();
+}
+
+class _TranslationOverlayState extends State<TranslationOverlay> {
+  TranslationSession get session => widget.session;
+  List<VisiblePage> get pages => widget.pages;
+
+  @override
+  void initState() {
+    super.initState();
+    _preload();
+  }
+
+  @override
+  void didUpdateWidget(TranslationOverlay old) {
+    super.didUpdateWidget(old);
+    _preload();
+  }
+
+  /// 보이는 쪽의 실시간 번역 캐시만 읽어 둬요 (엔진은 부르지 않음)
+  void _preload() {
+    for (final v in pages) {
+      if (session.canAskOnDemand(v.index, fileName: v.fileName)) {
+        session.preloadOnDemand(v.index);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([session, session.settings]),
+        builder: (context, _) {
+          if (!session.overlayOn) return const SizedBox.shrink();
+          final shown = [
+            for (final v in pages)
+              if (session.pageFor(v.index, fileName: v.fileName) case final pt?)
+                pt,
+          ];
+          if (shown.isEmpty) return const SizedBox.shrink();
+          return LayoutBuilder(builder: (context, c) {
+            final layout = translationLayoutFor(c.maxWidth);
+            final body = _Panel(pages: shown, multi: pages.length > 1);
+            switch (layout) {
+              case TranslationLayout.wide:
+                return Align(
+                  alignment: Alignment.centerRight,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                        0, widget.topInset + 8, 8, widget.bottomInset + 8),
+                    child: SizedBox(
+                      key: const Key('mt-overlay-wide'),
+                      width: 360,
+                      height: double.infinity,
+                      child: body,
+                    ),
+                  ),
+                );
+              case TranslationLayout.tablet:
+              case TranslationLayout.phone:
+                final tablet = layout == TranslationLayout.tablet;
+                return Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Padding(
+                    padding:
+                        EdgeInsets.fromLTRB(8, 0, 8, widget.bottomInset + 8),
+                    child: ConstrainedBox(
+                      key: Key(
+                          tablet ? 'mt-overlay-tablet' : 'mt-overlay-phone'),
+                      constraints: BoxConstraints(
+                        maxWidth: tablet ? 560 : double.infinity,
+                        maxHeight: c.maxHeight * (tablet ? 0.3 : 0.35),
+                      ),
+                      child: body,
+                    ),
+                  ),
+                );
+            }
+          });
+        },
+      );
+}
+
+class _Panel extends StatelessWidget {
+  final List<PageTranslation> pages;
+  final bool multi;
+  const _Panel({required this.pages, required this.multi});
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Colors.black.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          children: [
+            for (final pt in pages) ...[
+              PageHeader(pt, showPageNumber: multi),
+              for (final l in pt.lines) LineTile(l),
+              if (multi && pt != pages.last)
+                const Divider(color: Colors.white24),
+            ],
+          ],
+        ),
+      );
+}
