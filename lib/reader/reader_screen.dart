@@ -80,6 +80,62 @@ class _ReaderScreenState extends State<ReaderScreen> {
             VisiblePage(i, widget.book.pages[i].file?.uri.pathSegments.last),
       ];
 
+  // ---------- 말풍선 오버레이: 그림 크기 · 칸 ----------
+  final Map<int, Size> _imageSizes = {};
+  final Set<int> _sizing = {};
+
+  /// 그림 원래 크기를 한 번만 읽어 둬요 (말풍선 좌표 → 화면 좌표)
+  void _ensureImageSize(int i) {
+    if (_imageSizes.containsKey(i) || !_sizing.add(i)) return;
+    // 그리는 중에 불려요: 이미 캐시된 그림은 바로 알려 와 setState가 겹치지 않게 다음 프레임에
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _resolveImageSize(i);
+    });
+  }
+
+  void _resolveImageSize(int i) {
+    final pg = widget.book.pages[i];
+    final ImageProvider provider =
+        pg.file != null ? FileImage(pg.file!) : MemoryImage(pg.bytes!);
+    final stream = provider.resolve(ImageConfiguration.empty);
+    late final ImageStreamListener l;
+    l = ImageStreamListener((info, _) {
+      stream.removeListener(l);
+      if (!mounted) return;
+      setState(() => _imageSizes[i] =
+          Size(info.image.width.toDouble(), info.image.height.toDouble()));
+    }, onError: (_, __) => stream.removeListener(l));
+    stream.addListener(l);
+  }
+
+  /// 페이지 모드에서 지금 보이는 쪽들이 놓인 칸 (세로 스크롤은 패널로)
+  List<PageSlot> _bubbleSlots(Size viewport) {
+    if (!_paged || _tr == null) return const [];
+    if (_tr!.settings.overlayMode == TranslationOverlayMode.panel) {
+      return const [];
+    }
+    final spread = _byUnit ? _spreads[_curUnit] : [_page];
+    final slots = slotsFor(
+      viewport: viewport,
+      spread: spread,
+      rtl: _rtl,
+      isSpreadMode: _byUnit,
+      bookScene: _bookScene,
+      unit: _curUnit,
+    );
+    for (final sl in slots) {
+      _ensureImageSize(sl.index);
+    }
+    return [for (final sl in slots) sl.withImageSize(_imageSizes[sl.index])];
+  }
+
+  /// 쪽을 넘기는 중이 아니면 true (넘기는 동안 말풍선은 잠시 숨겨요)
+  bool get _pageSettled {
+    if (!_paged || !_pager.hasClients) return true;
+    final p = _pager.page;
+    return p == null || (p - p.round()).abs() < 0.01;
+  }
+
   Future<Uint8List?> _pageBytes(int i) async {
     final pg = widget.book.pages[i];
     return pg.bytes ?? await pg.file?.readAsBytes();
@@ -780,13 +836,21 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   const Positioned.fill(child: NightFilterOverlay()),
                   if (_tr != null)
                     Positioned.fill(
-                      child: TranslationOverlay(
-                        session: _tr!,
-                        pages: _visiblePages,
-                        bottomBar: _overlayBottomBar(),
-                        topInset: _ui
-                            ? kToolbarHeight + MediaQuery.paddingOf(context).top
-                            : 0,
+                      // 쪽 넘김 · 줌 · 팬이 바뀌면 말풍선 위치도 같이 (화면 전체는 다시 그리지 않아요)
+                      child: ListenableBuilder(
+                        listenable: Listenable.merge([_pager, _zoom]),
+                        builder: (context, _) => TranslationOverlay(
+                          session: _tr!,
+                          pages: _visiblePages,
+                          bottomBar: _overlayBottomBar(),
+                          topInset: _ui
+                              ? kToolbarHeight +
+                                  MediaQuery.paddingOf(context).top
+                              : 0,
+                          slots: _bubbleSlots(c.biggest),
+                          transform: _zoom.value,
+                          stable: _pageSettled,
+                        ),
                       ),
                     ),
                   if (_ui) _bottomPanel() else _miniStatus(),

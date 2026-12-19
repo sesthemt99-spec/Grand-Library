@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../reader/library_screen.dart' show directoryUriToPath;
 import '../drive_remote_adapter.dart';
+import '../gemini_translator.dart';
 import '../manga_sync_service.dart';
 import '../ondemand_translator.dart';
 import '../translation_settings.dart';
@@ -10,12 +11,14 @@ import '../translation_settings.dart';
 /// 설정 > 읽기 · 뷰어 > 만화 번역
 class TranslationSettingsPage extends StatefulWidget {
   final TranslationSettings? settings;
-  final OnDemandTranslator translator;
+
+  /// 테스트용: 넘기지 않으면 지금 설정의 엔진
+  final OnDemandTranslator? translator;
   final Future<String> Function()? cacheRoot;
   const TranslationSettingsPage({
     super.key,
     this.settings,
-    this.translator = const UnconfiguredTranslator(),
+    this.translator,
     this.cacheRoot,
   });
 
@@ -30,11 +33,19 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
   late final _folder = TextEditingController(text: t.driveFolderId);
   late final _key = TextEditingController(text: t.driveApiKey);
   bool _hideKey = true;
+  // Gemini 키는 Drive 키와 따로 (붙여 넣은 공백 · 줄바꿈은 지워서 저장)
+  late final _gemKey = TextEditingController(text: t.geminiApiKey);
+  late final _gemModel = TextEditingController(text: t.geminiModel);
+  bool _hideGemKey = true;
+
+  OnDemandTranslator get _engine => widget.translator ?? t.buildTranslator();
 
   @override
   void dispose() {
     _folder.dispose();
     _key.dispose();
+    _gemKey.dispose();
+    _gemModel.dispose();
     super.dispose();
   }
 
@@ -146,16 +157,124 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
               value: t.overlay,
               onChanged: (v) => t.update((s) => s.overlay = v),
             ),
+            ListTile(
+              title: const Text('그림 위 표시 방식'),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: SegmentedButton<TranslationOverlayMode>(
+                  key: const Key('mt-overlay-mode'),
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final m in TranslationOverlayMode.values)
+                      ButtonSegment(value: m, label: Text(m.label)),
+                  ],
+                  selected: {t.overlayMode},
+                  onSelectionChanged: (v) =>
+                      t.update((s) => s.overlayMode = v.first),
+                ),
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text('말풍선 위치(box)가 없는 쪽은 자동으로 하단 자막 패널로 보여요. '
+                  '말풍선 칩을 누르면 원문 ↔ 번역, 길게 누르면 전체 보기'),
+            ),
             SwitchListTile(
               key: const Key('mt-settings-ondemand'),
               secondary: const Icon(Icons.bolt),
               title: const Text('실시간 보조 번역 (1장씩 수동)'),
               subtitle: Text('확정 번역이 없는 쪽만, 버튼을 누를 때 1장 요청해요 · '
                   '결과는 "실시간 · 미확정"으로 표시하고 기기에만 저장 · '
-                  '엔진: ${widget.translator.label}'),
+                  '엔진: ${_engine.label}'),
               value: t.onDemand,
               onChanged: (v) => t.update((s) => s.onDemand = v),
             ),
+            ListTile(
+              title: const Text('실시간 엔진'),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: SegmentedButton<OnDemandEngine>(
+                  key: const Key('mt-engine'),
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final e in OnDemandEngine.values)
+                      ButtonSegment(value: e, label: Text(e.label)),
+                  ],
+                  selected: {t.engine},
+                  onSelectionChanged: (v) =>
+                      t.update((s) => s.engine = v.first),
+                ),
+              ),
+            ),
+            if (t.engine == OnDemandEngine.gemini) ...[
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                child: TextField(
+                  key: const Key('mt-gemini-key'),
+                  controller: _gemKey,
+                  obscureText: _hideGemKey,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    labelText: 'Gemini API 키 (Google AI Studio)',
+                    helperText: 'Drive API 키와 따로, 이 기기에만 저장돼요 (백업 제외)',
+                    suffixIcon: IconButton(
+                      icon: Icon(_hideGemKey
+                          ? Icons.visibility
+                          : Icons.visibility_off),
+                      onPressed: () =>
+                          setState(() => _hideGemKey = !_hideGemKey),
+                    ),
+                  ),
+                  onChanged: (v) =>
+                      t.update((s) => s.geminiApiKey = cleanApiKey(v)),
+                ),
+              ),
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                child: TextField(
+                  key: const Key('mt-gemini-model'),
+                  controller: _gemModel,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: '모델 ID (Flash · Flash-Lite 계열)',
+                    errorText: isValidGeminiModel(_gemModel.text.trim())
+                        ? null
+                        : '글자 · 숫자 · . _ - 만 쓸 수 있어요',
+                  ),
+                  onChanged: (v) {
+                    if (isValidGeminiModel(v.trim())) {
+                      t.update((s) => s.geminiModel = v.trim());
+                    } else {
+                      setState(() {});
+                    }
+                  },
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Wrap(spacing: 6, children: [
+                  for (final m in geminiModelSuggestions)
+                    ActionChip(
+                      label: Text(m),
+                      onPressed: () {
+                        _gemModel.text = m;
+                        t.update((s) => s.geminiModel = m);
+                      },
+                    ),
+                ]),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Text(
+                  '누른 쪽의 그림 1장이 Google Gemini API로 전송돼요. '
+                  '무료 등급은 분당 · 하루 요청 수가 적어서 1장씩만 보내고, '
+                  '제한(429)에 걸리면 알려 준 시간만큼 쉬어요.',
+                ),
+              ),
+            ],
             ListTile(
               key: const Key('mt-clear-cache'),
               leading: const Icon(Icons.delete_sweep_outlined),

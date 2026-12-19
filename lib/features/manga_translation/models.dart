@@ -33,20 +33,102 @@ class TranslationLine {
   final String src;
   final String ko;
   final String note;
-  const TranslationLine(
-      {required this.id, required this.src, required this.ko, this.note = ''});
+
+  /// 말풍선 · 글자 위치 (그림 기준 0~1). 없으면 패널로 보여 줘요
+  final NormBox? box;
+
+  /// speech · thought · narration · sfx · sign (모르면 빈 값)
+  final String kind;
+
+  const TranslationLine({
+    required this.id,
+    required this.src,
+    required this.ko,
+    this.note = '',
+    this.box,
+    this.kind = '',
+  });
 
   factory TranslationLine.fromJson(Map<String, dynamic> j) => TranslationLine(
         id: _str(j['id']),
         src: _str(j['src']),
         ko: _str(j['ko']),
         note: _str(j['note']),
+        box: NormBox.tryParse(j['box'] ?? j['box_2d']),
+        kind: _str(j['kind']),
       );
 
-  Map<String, dynamic> toJson() =>
-      {'id': id, 'src': src, 'ko': ko, 'note': note};
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'src': src,
+        'ko': ko,
+        'note': note,
+        if (box != null) 'box': box!.toJson(),
+        if (kind.isNotEmpty) 'kind': kind,
+      };
 
   bool get hasNote => note.trim().isNotEmpty;
+
+  /// 효과음 (kind가 sfx이거나 메모가 효과음)
+  bool get isSfx => kind == 'sfx' || note.contains('효과음');
+
+  TranslationLine withBox(NormBox? b) =>
+      TranslationLine(id: id, src: src, ko: ko, note: note, box: b, kind: kind);
+}
+
+/// 그림 안의 사각형, 0~1로 정규화 · [ymin, xmin, ymax, xmax] 순서 (Gemini box_2d와 같은 순서).
+class NormBox {
+  final double ymin, xmin, ymax, xmax;
+  const NormBox(this.ymin, this.xmin, this.ymax, this.xmax);
+
+  double get width => xmax - xmin;
+  double get height => ymax - ymin;
+
+  /// 받아들이는 모양 (틀리거나 넓이가 0이면 null → 패널로 폴백):
+  /// - `[ymin, xmin, ymax, xmax]` 0~1 또는 0~1000 (값 하나라도 1보다 크면 0~1000으로 봐요)
+  /// - `{"ymin":…, "xmin":…, "ymax":…, "xmax":…}` · `{"x":…, "y":…, "w":…, "h":…}` (0~1 또는 0~1000)
+  static NormBox? tryParse(Object? v) {
+    List<double>? q;
+    if (v is List && v.length == 4 && v.every((e) => e is num)) {
+      q = [for (final e in v) (e as num).toDouble()];
+    } else if (v is Map) {
+      double? n(String k) => v[k] is num ? (v[k] as num).toDouble() : null;
+      final ymin = n('ymin'),
+          xmin = n('xmin'),
+          ymax = n('ymax'),
+          xmax = n('xmax');
+      if (ymin != null && xmin != null && ymax != null && xmax != null) {
+        q = [ymin, xmin, ymax, xmax];
+      } else {
+        final x = n('x'),
+            y = n('y'),
+            w = n('w') ?? n('width'),
+            h = n('h') ?? n('height');
+        if (x != null && y != null && w != null && h != null)
+          q = [y, x, y + h, x + w];
+      }
+    }
+    if (q == null || q.any((e) => e.isNaN || e < 0)) return null;
+    final scale = q.any((e) => e > 1.0) ? 1000.0 : 1.0;
+    if (q.any((e) => e > scale)) return null;
+    final b = NormBox(q[0] / scale, q[1] / scale, q[2] / scale, q[3] / scale);
+    if (b.width <= 0.002 || b.height <= 0.002) return null;
+    return b;
+  }
+
+  List<double> toJson() => [ymin, xmin, ymax, xmax];
+
+  @override
+  bool operator ==(Object o) =>
+      o is NormBox &&
+      o.ymin == ymin &&
+      o.xmin == xmin &&
+      o.ymax == ymax &&
+      o.xmax == xmax;
+  @override
+  int get hashCode => Object.hash(ymin, xmin, ymax, xmax);
+  @override
+  String toString() => 'NormBox($ymin, $xmin, $ymax, $xmax)';
 }
 
 /// 한 쪽의 번역
@@ -77,13 +159,20 @@ class PageTranslation {
   bool get isOnDemand => status == statusOnDemand;
   bool get isEmpty => lines.isEmpty;
 
+  /// 좌표가 있는 줄이 하나라도 있으면 말풍선 위에 놓을 수 있어요
+  bool get hasBoxes => lines.any((l) => l.box != null);
+
   factory PageTranslation.fromJson(Map<String, dynamic> j) => PageTranslation(
         page: _parseInt(j['page']) ?? 0,
-        rawFile: _str(j['raw_file']),
+        rawFile:
+            _str(j['raw_file']).isEmpty ? _str(j['file']) : _str(j['raw_file']),
         status:
             _str(j['status']).isEmpty ? statusTranslated : _str(j['status']),
+        // out/ 은 lines, meta/chapter_N.json 은 translation_draft
         lines: [
-          for (final l in (j['lines'] as List? ?? const []))
+          for (final l in (j['lines'] as List? ??
+              j['translation_draft'] as List? ??
+              const []))
             if (l is Map) TranslationLine.fromJson(l.cast<String, dynamic>()),
         ],
         note: _str(j['note']),
@@ -99,11 +188,13 @@ class PageTranslation {
         'lines': [for (final l in lines) l.toJson()],
       };
 
-  PageTranslation copyWith({String? status, String? note}) => PageTranslation(
+  PageTranslation copyWith(
+          {String? status, String? note, List<TranslationLine>? lines}) =>
+      PageTranslation(
         page: page,
         rawFile: rawFile,
         status: status ?? this.status,
-        lines: lines,
+        lines: lines ?? this.lines,
         note: note ?? this.note,
         createdAt: createdAt,
       );
@@ -167,6 +258,37 @@ class ChapterTranslation {
   }
 
   int get lineCount => pages.fold(0, (n, p) => n + p.lines.length);
+
+  /// 확정본 줄에 좌표가 없으면 [other](meta)에서 같은 쪽 · 같은 id 줄의 좌표를 가져와요
+  ChapterTranslation mergeBoxesFrom(ChapterTranslation? other) {
+    if (other == null) return this;
+    var changed = false;
+    final merged = [
+      for (final p in pages)
+        () {
+          final o = other.pageAt(p.page);
+          if (o == null) return p;
+          final byId = {
+            for (final l in o.lines)
+              if (l.box != null) l.id: l.box
+          };
+          if (byId.isEmpty) return p;
+          final lines = [
+            for (final l in p.lines)
+              l.box == null && byId[l.id] != null ? l.withBox(byId[l.id]) : l
+          ];
+          changed = true;
+          return p.copyWith(lines: lines);
+        }()
+    ];
+    return changed
+        ? ChapterTranslation(
+            series: series,
+            chapter: chapter,
+            updatedAt: updatedAt,
+            pages: merged)
+        : this;
+  }
 }
 
 /// 용어 하나
@@ -271,6 +393,9 @@ class ChapterRef {
   /// `MangaTranslate/` 아래 상대 경로들
   String get glossaryPath => '$series/meta/glossary.json';
   String get outPath => '$series/$chapterFolder/out/chapter_${chapter}_kr.json';
+
+  /// 작업용 메타 (좌표가 있으면 확정본 줄에 같은 id로 붙여요)
+  String get metaPath => '$series/$chapterFolder/meta/chapter_$chapter.json';
 
   /// 한 자리 화는 `chapter_08_kr.json`처럼 0을 붙인 이름도 찾아봐요
   List<String> get outPathCandidates => [

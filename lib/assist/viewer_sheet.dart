@@ -35,20 +35,20 @@ class SheetBottomBar {
   static const none = SheetBottomBar(height: 0, visible: false);
 }
 
+/// 아래 여백 전체: 24 + (보이는 하단 바) + 시스템 하단 영역 — 시트 목록 · 그림 위 패널이 함께 써요
+double viewerBottomGap(BuildContext context, SheetBottomBar bar) =>
+    viewerSheetBaseBottom +
+    sheetBottomInset(
+      viewPaddingBottom: MediaQuery.viewPaddingOf(context).bottom,
+      bottomBarHeight: bar.height,
+      bottomBarVisible: bar.visible,
+    );
+
 /// 시트 안 목록의 여백 (좌우 16, 위 0, 아래 24 + [sheetBottomInset])
 EdgeInsets viewerSheetListPadding(BuildContext context, SheetBottomBar bar,
         {double horizontal = 16}) =>
     EdgeInsets.fromLTRB(
-      horizontal,
-      0,
-      horizontal,
-      viewerSheetBaseBottom +
-          sheetBottomInset(
-            viewPaddingBottom: MediaQuery.viewPaddingOf(context).bottom,
-            bottomBarHeight: bar.height,
-            bottomBarVisible: bar.visible,
-          ),
-    );
+        horizontal, 0, horizontal, viewerBottomGap(context, bar));
 
 /// 시트 크기 제한: 높이는 화면의 85%까지
 BoxConstraints viewerSheetConstraints(BuildContext context,
@@ -74,14 +74,15 @@ Future<T?> showViewerSheet<T>(
 
 /// 그림 위 패널(번역 오버레이)이 쓸 수 있는 높이: 위 · 아래 여백을 빼고, 비율 한도 안에서.
 /// 낮은 화면에서 한도보다 남은 높이가 작으면 남은 높이까지만 (0 밑으로는 안 내려가요).
+/// [bottomInset]은 아래 여백 전체([viewerBottomGap]: 24 + 바 + 시스템 영역), [topGap]은 위 앱 바와의 틈.
 double overlayMaxHeight({
   required double available,
   required double topInset,
   required double bottomInset,
   required double factor,
-  double gap = 8,
+  double topGap = 8,
 }) {
-  final room = available - topInset - bottomInset - gap * 2;
+  final room = available - topInset - topGap - bottomInset;
   final cap = available * factor;
   final h = room < cap ? room : cap;
   return h < 0 ? 0 : h;

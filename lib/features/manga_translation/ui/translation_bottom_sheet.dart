@@ -88,7 +88,7 @@ class _TranslationBottomSheetState extends State<TranslationBottomSheet> {
           loadImage: () => widget.loadImage(v.index),
           fileName: v.fileName ?? '');
     } on OnDemandFailure catch (e) {
-      _errors[v.index] = e.code.message;
+      _errors[v.index] = e.userMessage(DateTime.now());
     } finally {
       if (mounted) setState(() => _busy.remove(v.index));
     }
@@ -127,6 +127,17 @@ class _TranslationBottomSheetState extends State<TranslationBottomSheet> {
             title: const Text('그림 위에 번역 보기'),
             value: s.overlayOn,
             onChanged: s.setOverlay,
+          ),
+          SegmentedButton<TranslationOverlayMode>(
+            key: const Key('mt-sheet-overlay-mode'),
+            showSelectedIcon: false,
+            segments: [
+              for (final m in TranslationOverlayMode.values)
+                ButtonSegment(value: m, label: Text(m.label)),
+            ],
+            selected: {s.settings.overlayMode},
+            onSelectionChanged: (v) =>
+                s.settings.update((x) => x.overlayMode = v.first),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,

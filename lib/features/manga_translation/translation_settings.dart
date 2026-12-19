@@ -11,7 +11,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../update/apk_installer.dart';
 import 'drive_remote_adapter.dart';
+import 'gemini_translator.dart';
 import 'models.dart';
+import 'ondemand_translator.dart';
 
 enum TranslationSourceKind {
   none('끔'),
@@ -20,6 +22,25 @@ enum TranslationSourceKind {
 
   final String label;
   const TranslationSourceKind(this.label);
+}
+
+/// 실시간 보조 번역 엔진
+enum OnDemandEngine {
+  none('엔진 없음'),
+  gemini('Gemini API');
+
+  final String label;
+  const OnDemandEngine(this.label);
+}
+
+/// 그림 위 번역 표시 방식 (좌표가 없는 쪽은 언제나 하단 패널로)
+enum TranslationOverlayMode {
+  bubbles('말풍선 오버레이'),
+  panel('하단 자막 패널'),
+  badges('컷 번호 배지');
+
+  final String label;
+  const TranslationOverlayMode(this.label);
 }
 
 class TranslationSettings extends ChangeNotifier {
@@ -45,6 +66,30 @@ class TranslationSettings extends ChangeNotifier {
   /// 실시간 보조 번역 (기본 꺼짐)
   bool onDemand = false;
 
+  /// 실시간 엔진 · Gemini API 키(Google AI Studio) · 모델 ID.
+  /// Drive API 키와 따로 저장하고, 이 기기에만 있어요 (백업에 들어가지 않아요)
+  OnDemandEngine engine = OnDemandEngine.none;
+  String geminiApiKey = '';
+  String geminiModel = defaultGeminiModel;
+
+  /// 그림 위 번역 표시 방식
+  TranslationOverlayMode overlayMode = TranslationOverlayMode.bubbles;
+
+  OnDemandTranslator? _translator;
+  String? _translatorKey;
+
+  /// 지금 설정의 실시간 엔진 (설정이 같으면 같은 객체)
+  OnDemandTranslator buildTranslator() {
+    final k = '${engine.name}|$geminiApiKey|$geminiModel';
+    if (_translator != null && _translatorKey == k) return _translator!;
+    _translatorKey = k;
+    return _translator = switch (engine) {
+      OnDemandEngine.gemini when geminiApiKey.isNotEmpty =>
+        GeminiTranslator(apiKey: geminiApiKey, model: geminiModel),
+      _ => const UnconfiguredTranslator(),
+    };
+  }
+
   /// 책 경로 → 시리즈/화 (수동 연결)
   final Map<String, ChapterRef> links = {};
 
@@ -65,6 +110,15 @@ class TranslationSettings extends ChangeNotifier {
     driveApiKey = sp.getString('${ns}drive_api_key') ?? '';
     overlay = sp.getBool('${ns}overlay') ?? true;
     onDemand = sp.getBool('${ns}ondemand') ?? false;
+    final e = sp.getString('${ns}engine');
+    engine = OnDemandEngine.values
+        .firstWhere((x) => x.name == e, orElse: () => OnDemandEngine.none);
+    geminiApiKey = cleanApiKey(sp.getString('${ns}gemini_api_key') ?? '');
+    final m = (sp.getString('${ns}gemini_model') ?? '').trim();
+    geminiModel = isValidGeminiModel(m) ? m : defaultGeminiModel;
+    final om = sp.getString('${ns}overlay_mode');
+    overlayMode = TranslationOverlayMode.values.firstWhere((x) => x.name == om,
+        orElse: () => TranslationOverlayMode.bubbles);
     links.clear();
     try {
       final m = jsonDecode(sp.getString('${ns}links') ?? '{}');
@@ -80,6 +134,8 @@ class TranslationSettings extends ChangeNotifier {
 
   Future<void> update(void Function(TranslationSettings s) change) async {
     change(this);
+    geminiApiKey = cleanApiKey(geminiApiKey);
+    geminiModel = geminiModel.trim();
     notifyListeners();
     final sp = _p ??= await SharedPreferences.getInstance();
     await sp.setString('${ns}source', source.name);
@@ -88,6 +144,10 @@ class TranslationSettings extends ChangeNotifier {
     await sp.setString('${ns}drive_api_key', driveApiKey);
     await sp.setBool('${ns}overlay', overlay);
     await sp.setBool('${ns}ondemand', onDemand);
+    await sp.setString('${ns}engine', engine.name);
+    await sp.setString('${ns}gemini_api_key', geminiApiKey);
+    await sp.setString('${ns}gemini_model', geminiModel);
+    await sp.setString('${ns}overlay_mode', overlayMode.name);
     await sp.setString('${ns}links',
         jsonEncode({for (final e in links.entries) e.key: e.value.encode()}));
   }
@@ -113,6 +173,12 @@ class TranslationSettings extends ChangeNotifier {
     localPath = driveFolderId = driveApiKey = '';
     overlay = true;
     onDemand = false;
+    engine = OnDemandEngine.none;
+    geminiApiKey = '';
+    geminiModel = defaultGeminiModel;
+    overlayMode = TranslationOverlayMode.bubbles;
+    _translator = null;
+    _translatorKey = null;
     links.clear();
     _p = null;
   }

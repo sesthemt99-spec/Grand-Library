@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.21.3';
-const int appBuild = 57;
+const String appVersion = '1.22.0';
+const int appBuild = 58;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.22.0', 'Gemini 실시간 번역 · 말풍선 오버레이', [
+    '실시간 보조 번역 엔진으로 Google AI Studio의 Gemini API(Flash · Flash-Lite)를 쓸 수 있어요 — 현재 쪽 1장만 보내 말풍선 위치 · 원문 · 번역 · 비고를 받고, "실시간 · 미확정"으로 기기에만 저장해요 (키는 Drive 키와 따로 · 백업 제외, 429면 알려 준 시간만큼 쉬어요)',
+    '그림 위 표시 방식: 말풍선 오버레이 · 하단 자막 패널 · 컷 번호 배지 — 말풍선 칩을 누르면 원문 ↔ 번역, 좁은 말풍선은 아이콘 칩 → 팝업, 2쪽 펼침 · 확대 · 이동을 따라가요. 위치가 없는 쪽은 자동으로 패널',
+    '그림 위 번역 패널도 시트와 같은 아래 여백(24 + 하단 바 + 시스템 영역) · Drive는 raw/ · .cbz 읽기 전용, 쓰기는 out/ · meta/만 허용하는 안전 규칙을 코드로 고정',
+  ]),
   PatchNote('1.21.3', '그림 위 번역 패널이 하단 바에 가려지던 문제', [
     '"그림 위에 번역 보기" 패널이 하단 컨트롤 바 · 쪽 표시(예: 28-29 / 41) · 시스템 내비게이션 바에 가려지던 문제를 고쳤어요 — 메뉴가 보이면 하단 바 위, 숨기면 쪽 표시 위에 떠요',
     '긴 대사는 패널 안에서 스크롤하고, 낮은 화면에서는 위 · 아래를 비키고 남은 높이까지만 커져요',

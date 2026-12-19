@@ -74,16 +74,19 @@ void main() {
     expect(tr.calls, 1);
   });
 
-  test('동시에 눌러도 한 번만', () async {
+  test('같은 쪽은 한 번만 · 다른 쪽은 끝날 때까지 막아요 (한 번에 1장)', () async {
     final tr = FakeTranslator()..delay = const Duration(milliseconds: 30);
     final s = OnDemandService(
         cacheRoot: tmp.path, translator: tr, isEnabled: () => true);
-    final rs = await Future.wait([
-      s.request(ref: ref, page: 5, loadImage: load),
-      s.request(ref: ref, page: 5, loadImage: load),
-      s.request(ref: ref, page: 6, loadImage: load),
-    ]);
-    expect(rs.map((r) => r.page), [5, 5, 6]);
+    final a = s.request(ref: ref, page: 5, loadImage: load);
+    final b = s.request(ref: ref, page: 5, loadImage: load);
+    await expectLater(s.request(ref: ref, page: 6, loadImage: load),
+        code(OnDemandErrorCode.busy));
+    final rs = await Future.wait([a, b]);
+    expect(rs.map((r) => r.page), [5, 5]);
+    expect(tr.calls, 1);
+    // 끝나면 다음 쪽 가능
+    expect((await s.request(ref: ref, page: 6, loadImage: load)).page, 6);
     expect(tr.calls, 2);
   });
 
