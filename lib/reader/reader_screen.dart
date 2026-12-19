@@ -204,7 +204,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   @override
   void initState() {
     super.initState();
-    _page = s.lastPage(widget.book.path).clamp(0, _count - 1);
+    // 쪽이 없을 때 clamp(0, -1)은 ArgumentError → initState가 실패해 회색 화면(릴리스 ErrorWidget)이 됐어요
+    _page = _count == 0 ? 0 : s.lastPage(widget.book.path).clamp(0, _count - 1);
     _pager = PageController(initialPage: _page);
     _turner = PageTurner(_pager);
     s.addListener(_onSettings);
@@ -689,7 +690,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (_count == 0) {
       return Scaffold(
         appBar: AppBar(title: Text(widget.book.title)),
-        body: const Center(child: Text('이미지가 없어요.')),
+        body: EmptyBookNotice(isFolder: widget.book.isFolder),
       );
     }
     return VolumeKeyHandler(
@@ -1141,4 +1142,36 @@ class _ReaderScreenState extends State<ReaderScreen> {
               size: size * 0.6, color: Colors.white70),
         ]),
       );
+}
+
+/// 쪽이 하나도 없을 때 (빈 폴더 · 그림을 읽을 수 없는 폴더)
+class EmptyBookNotice extends StatelessWidget {
+  final bool isFolder;
+  const EmptyBookNotice({super.key, required this.isFolder});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Center(
+      key: const Key('reader-empty'),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.image_not_supported_outlined, size: 48),
+          const SizedBox(height: 12),
+          Text(isFolder ? '이 폴더에서 읽을 수 있는 그림을 찾지 못했어요.' : '이미지가 없어요.',
+              style: t.titleMedium, textAlign: TextAlign.center),
+          if (isFolder) ...[
+            const SizedBox(height: 8),
+            Text(
+              '안드로이드는 다른 앱(Drive · 내 파일 등)이 저장한 그림을 이 앱이 폴더째 읽지 못하게 '
+              '막을 수 있어요. 폴더를 ZIP · CBZ로 묶어 "ZIP · CBZ 파일 열기"로 열어 주세요.',
+              style: t.bodyMedium,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
 }
