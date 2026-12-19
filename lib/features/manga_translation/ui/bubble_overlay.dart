@@ -36,7 +36,8 @@ class BubbleLayer extends StatelessWidget {
             final box = l.box;
             if (box == null) continue;
             n++;
-            final r = boxToView(box, bp.imageRect, transform);
+            final r =
+                nudgeIntoView(boxToView(box, bp.imageRect, transform), view);
             if (!r.overlaps(view)) continue; // 줌 · 팬으로 화면 밖
             children.add(mode == TranslationOverlayMode.badges
                 ? _badge(context, l, n, r, bp.page)
@@ -114,7 +115,7 @@ class _BubbleChipState extends State<BubbleChip> {
         maxFont: l.isSfx ? 14 : 16,
         textScaler: MediaQuery.textScalerOf(context));
     if (fit.fallback) {
-      const d = 22.0;
+      final d = (r.shortestSide.clamp(16.0, 22.0)).toDouble();
       return Positioned(
         left: r.center.dx - d / 2,
         top: r.center.dy - d / 2,
@@ -126,44 +127,51 @@ class _BubbleChipState extends State<BubbleChip> {
           onTap: () => showBubblePopup(context, l, onDemand: widget.onDemand),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.9),
+              color: Colors.white.withValues(alpha: 0.85),
               shape: BoxShape.circle,
-              border: Border.all(color: Colors.black45),
+              border: Border.all(color: Colors.black38),
             ),
-            child: const Icon(Icons.translate, size: 13, color: Colors.black87),
+            child: Icon(Icons.translate, size: d * 0.6, color: Colors.black87),
           ),
         ),
       );
     }
+    // 칩은 말풍선 상자 안에서 글자 크기만큼만 (컷을 덜 가리게), 가운데 정렬
     return Positioned.fromRect(
       rect: r,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => setState(() => _source = !_source),
-        onLongPress: () =>
-            showBubblePopup(context, l, onDemand: widget.onDemand),
-        child: Container(
-          padding: const EdgeInsets.all(3),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: l.isSfx ? 0.78 : 0.9),
-            borderRadius: BorderRadius.circular(6),
-            border: widget.onDemand
-                ? Border.all(color: const Color(0xFFFFB74D), width: 1.2)
-                : null,
-          ),
-          child: Text(
-            text,
-            key: Key('mt-bubble-text-${l.id}'),
-            maxLines: fit.maxLines,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: Colors.black,
-              fontSize: fit.fontSize,
-              height: 1.2,
-              fontStyle: l.isSfx ? FontStyle.italic : FontStyle.normal,
-              fontWeight: l.isSfx ? FontWeight.w700 : FontWeight.w500,
+      child: Center(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _source = !_source),
+          onLongPress: () =>
+              showBubblePopup(context, l, onDemand: widget.onDemand),
+          child: Container(
+            key: Key('mt-bubble-chip-${l.id}'),
+            constraints: BoxConstraints(maxWidth: r.width, maxHeight: r.height),
+            padding: EdgeInsets.all(fit.padding),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: l.isSfx ? 0.68 : 0.82),
+              borderRadius: BorderRadius.circular(bubbleRadius(r.size)),
+              border: widget.onDemand
+                  ? Border.all(
+                      color: const Color(0xFFFFB74D).withValues(alpha: 0.85))
+                  : null,
+            ),
+            child: Text(
+              fit.vertical ? fit.text : text,
+              key: Key('mt-bubble-text-${l.id}'),
+              maxLines: fit.maxLines,
+              overflow:
+                  fit.ellipsis ? TextOverflow.ellipsis : TextOverflow.clip,
+              softWrap: true,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.black87,
+                fontSize: fit.fontSize,
+                height: fit.lineHeight,
+                fontStyle: l.isSfx ? FontStyle.italic : FontStyle.normal,
+                fontWeight: l.isSfx ? FontWeight.w700 : FontWeight.w500,
+              ),
             ),
           ),
         ),

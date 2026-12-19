@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.23.1';
-const int appBuild = 63;
+const String appVersion = '1.23.2';
+const int appBuild = 64;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,10 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.23.2', '말풍선 번역 칩 가독성', [
+    '짧은 말풍선("…" · "!?")은 작은 글자로도 그대로 보이고, 좁고 긴 세로 말풍선은 한 자씩 세로로 · 한 줄 칸에 긴 대사는 절반 이상 보일 때만 …로 줄여요 (그보다 좁으면 아이콘 → 팝업)',
+    '칩은 말풍선 상자 가운데에 글자 크기만큼만, 배경은 조금 더 투명하게(82%) · 모서리와 여백은 상자 크기에 맞게 · 줄 간격 1.12 — 컷을 덜 가려요 · 화면 가장자리에 살짝 걸친 칩은 안으로 밀어 잘리지 않게',
+  ]),
   PatchNote('1.23.1', '실시간 번역 연결 · 상단바 가운데 배지', [
     '번역 폴더 없이 Gemini 실시간 번역만 켜도 뷰어에서 바로 쓸 수 있어요 (폴더 · 이름으로 알아보지 못한 책도) · 뷰어를 연 뒤 설정에서 켜도 다시 열 필요 없어요',
     '번역이 없는 쪽은 그림 위 패널에 "실시간 번역 (1장)" 버튼이 바로 보여요 · 상단바 가운데에 번역 중… · 실시간 · 미확정 · 429 같은 1줄 배지 (메뉴를 숨기면 함께 숨어요)',
