@@ -11,6 +11,7 @@ import 'web/adblock_store.dart';
 import 'store.dart';
 import 'update/update_flow.dart';
 import 'web/bookmark_updates.dart';
+import 'features/manga_translation/translation_settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,6 +23,8 @@ Future<void> main() async {
   await AdBlockStore.instance.load();
   await DisplayPresets.instance.load(); // 소설 설정 다음 (지금 값 이어받기)
   await BookmarkUpdates.instance.load();
+  await TranslationSettings.instance
+      .load(); // 만화 번역 (lib/features/manga_translation)
   runApp(ToonHubApp(store: store));
 }
 
