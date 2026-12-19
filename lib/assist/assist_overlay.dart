@@ -6,7 +6,7 @@ import '../reader/reader_settings.dart';
 import 'display_filter.dart';
 import 'viewer_sheet.dart';
 
-export 'viewer_sheet.dart' show sheetBottomInset, SheetBottomBar;
+export 'viewer_sheet.dart' show sheetBottomInset, SheetBottomBar, SizeReporter;
 
 /// 웹 뷰어와 이미지 뷰어 위에 공통으로 덮는 '눈 보호' 필터.
 /// 터치는 통과시키므로 아래 화면 조작에 영향이 없어요.

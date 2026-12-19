@@ -4,6 +4,8 @@
 /// - 최대 높이 = 화면의 85%, 내용이 길면 시트 안에서 스크롤 (isScrollControlled)
 library;
 
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 시트 목록의 기본 아래 여백
@@ -69,3 +71,49 @@ Future<T?> showViewerSheet<T>(
       constraints: viewerSheetConstraints(context, maxWidth: maxWidth),
       builder: builder,
     );
+
+/// 그림 위 패널(번역 오버레이)이 쓸 수 있는 높이: 위 · 아래 여백을 빼고, 비율 한도 안에서.
+/// 낮은 화면에서 한도보다 남은 높이가 작으면 남은 높이까지만 (0 밑으로는 안 내려가요).
+double overlayMaxHeight({
+  required double available,
+  required double topInset,
+  required double bottomInset,
+  required double factor,
+  double gap = 8,
+}) {
+  final room = available - topInset - bottomInset - gap * 2;
+  final cap = available * factor;
+  final h = room < cap ? room : cap;
+  return h < 0 ? 0 : h;
+}
+
+/// 자식의 그려진 크기를 알려 줘요 (레이아웃이 끝난 뒤 다음 프레임에, 바뀔 때만)
+class SizeReporter extends SingleChildRenderObjectWidget {
+  final ValueChanged<Size> onSize;
+  const SizeReporter({super.key, required this.onSize, super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderSizeReporter(onSize);
+
+  @override
+  void updateRenderObject(
+          BuildContext context, _RenderSizeReporter renderObject) =>
+      renderObject.onSize = onSize;
+}
+
+class _RenderSizeReporter extends RenderProxyBox {
+  _RenderSizeReporter(this.onSize);
+  ValueChanged<Size> onSize;
+  Size? _last;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final s = size;
+    if (s != _last) {
+      _last = s;
+      SchedulerBinding.instance.addPostFrameCallback((_) => onSize(s));
+    }
+  }
+}
