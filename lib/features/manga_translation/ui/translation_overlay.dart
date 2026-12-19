@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../assist/viewer_sheet.dart';
+
 import '../manga_translation.dart';
 
 export 'ondemand_badge.dart';
@@ -20,8 +22,9 @@ class TranslationOverlay extends StatefulWidget {
   final TranslationSession session;
   final List<VisiblePage> pages;
 
-  /// 아래 메뉴 높이 (메뉴가 보일 때)
-  final double bottomInset;
+  /// 뷰어 아래쪽에 떠 있는 것: 메뉴가 보이면 하단 컨트롤 바, 숨기면 작은 쪽 표시(28-29 / 41).
+  /// 높이는 시스템 하단 영역을 뺀 값 — 시스템 영역(viewPadding.bottom)은 여기서 더해요.
+  final SheetBottomBar bottomBar;
 
   /// 위 앱 바 높이 (넓은 화면 패널용)
   final double topInset;
@@ -30,7 +33,7 @@ class TranslationOverlay extends StatefulWidget {
     super.key,
     required this.session,
     required this.pages,
-    this.bottomInset = 0,
+    this.bottomBar = SheetBottomBar.none,
     this.topInset = 0,
   });
 
@@ -76,18 +79,28 @@ class _TranslationOverlayState extends State<TranslationOverlay> {
           if (shown.isEmpty) return const SizedBox.shrink();
           return LayoutBuilder(builder: (context, c) {
             final layout = translationLayoutFor(c.maxWidth);
+            // 아래 = 떠 있는 바(보일 때) + 시스템 하단 영역 — 보기 설정 · 번역 시트와 같은 계산
+            final bottom = sheetBottomInset(
+              viewPaddingBottom: MediaQuery.viewPaddingOf(context).bottom,
+              bottomBarHeight: widget.bottomBar.height,
+              bottomBarVisible: widget.bottomBar.visible,
+            );
             final body = _Panel(pages: shown, multi: pages.length > 1);
             switch (layout) {
               case TranslationLayout.wide:
+                final h = overlayMaxHeight(
+                    available: c.maxHeight,
+                    topInset: widget.topInset,
+                    bottomInset: bottom,
+                    factor: 1);
                 return Align(
-                  alignment: Alignment.centerRight,
+                  alignment: Alignment.bottomRight,
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                        0, widget.topInset + 8, 8, widget.bottomInset + 8),
+                    padding: EdgeInsets.fromLTRB(0, 0, 8, bottom + 8),
                     child: SizedBox(
                       key: const Key('mt-overlay-wide'),
                       width: 360,
-                      height: double.infinity,
+                      height: h,
                       child: body,
                     ),
                   ),
@@ -98,14 +111,18 @@ class _TranslationOverlayState extends State<TranslationOverlay> {
                 return Align(
                   alignment: Alignment.bottomCenter,
                   child: Padding(
-                    padding:
-                        EdgeInsets.fromLTRB(8, 0, 8, widget.bottomInset + 8),
+                    padding: EdgeInsets.fromLTRB(8, 0, 8, bottom + 8),
                     child: ConstrainedBox(
                       key: Key(
                           tablet ? 'mt-overlay-tablet' : 'mt-overlay-phone'),
                       constraints: BoxConstraints(
                         maxWidth: tablet ? 560 : double.infinity,
-                        maxHeight: c.maxHeight * (tablet ? 0.3 : 0.35),
+                        // 화면 비율 한도와, 위 · 아래를 비키고 남은 높이 중 작은 쪽
+                        maxHeight: overlayMaxHeight(
+                            available: c.maxHeight,
+                            topInset: widget.topInset,
+                            bottomInset: bottom,
+                            factor: tablet ? 0.3 : 0.35),
                       ),
                       child: body,
                     ),
@@ -127,7 +144,9 @@ class _Panel extends StatelessWidget {
         color: Colors.black.withValues(alpha: 0.72),
         borderRadius: BorderRadius.circular(10),
         clipBehavior: Clip.antiAlias,
+        // 긴 대사는 패널 안에서 스크롤
         child: ListView(
+          key: const Key('mt-overlay-list'),
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
           children: [

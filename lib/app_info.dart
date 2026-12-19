@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.21.2';
-const int appBuild = 55;
+const String appVersion = '1.21.3';
+const int appBuild = 56;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,10 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.21.3', '그림 위 번역 패널이 하단 바에 가려지던 문제', [
+    '"그림 위에 번역 보기" 패널이 하단 컨트롤 바 · 쪽 표시(예: 28-29 / 41) · 시스템 내비게이션 바에 가려지던 문제를 고쳤어요 — 메뉴가 보이면 하단 바 위, 숨기면 쪽 표시 위에 떠요',
+    '긴 대사는 패널 안에서 스크롤하고, 낮은 화면에서는 위 · 아래를 비키고 남은 높이까지만 커져요',
+  ]),
   PatchNote('1.21.2', '만화 번역 시트 아래가 가려지던 문제', [
     '이미지 뷰어의 만화 번역 시트 아래쪽("번역 엔진: 엔진 미설정" 등)이 하단 바 · 시스템 내비게이션 바에 가려지던 문제를 고쳤어요 — 보기 설정 시트와 같은 여백 규칙을 함께 써요',
     '가로 폰 · 접힌 폴더블에서도 시트가 화면의 85%까지만 올라오고, 안에서 스크롤해 맨 아래 줄까지 볼 수 있어요',

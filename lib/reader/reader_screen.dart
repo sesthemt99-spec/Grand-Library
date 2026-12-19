@@ -783,7 +783,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       child: TranslationOverlay(
                         session: _tr!,
                         pages: _visiblePages,
-                        bottomInset: _ui ? 120 : 28,
+                        bottomBar: _overlayBottomBar(),
                         topInset: _ui
                             ? kToolbarHeight + MediaQuery.paddingOf(context).top
                             : 0,
@@ -842,34 +842,38 @@ class _ReaderScreenState extends State<ReaderScreen> {
       bottom: 6,
       left: 0,
       right: 0,
-      child: IgnorePointer(
-        ignoring: !_auto && !_turning,
-        child: SafeArea(
-          top: false,
-          child: Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-              decoration: BoxDecoration(
-                color: Colors.black45,
-                borderRadius: BorderRadius.circular(12),
+      child: SizeReporter(
+        onSize: _reportMini,
+        child: IgnorePointer(
+          ignoring: !_auto && !_turning,
+          child: SafeArea(
+            top: false,
+            child: Center(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.black45,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (s.showPageNumber)
+                    Text('$_pageLabel / $_count', style: _miniText),
+                  for (final w in icons) ...[const SizedBox(width: 8), w],
+                  // 자동 스크롤·넘기기 중에는 화면을 숨겨도 바로 멈출 수 있게
+                  if (_auto || _turning) ...[
+                    const SizedBox(width: 4),
+                    InkWell(
+                      onTap: () {
+                        _stopAuto();
+                        _stopTurn();
+                      },
+                      child: const Icon(Icons.pause_circle,
+                          size: 20, color: Colors.white),
+                    ),
+                  ],
+                ]),
               ),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                if (s.showPageNumber)
-                  Text('$_pageLabel / $_count', style: _miniText),
-                for (final w in icons) ...[const SizedBox(width: 8), w],
-                // 자동 스크롤·넘기기 중에는 화면을 숨겨도 바로 멈출 수 있게
-                if (_auto || _turning) ...[
-                  const SizedBox(width: 4),
-                  InkWell(
-                    onTap: () {
-                      _stopAuto();
-                      _stopTurn();
-                    },
-                    child: const Icon(Icons.pause_circle,
-                        size: 20, color: Colors.white),
-                  ),
-                ],
-              ]),
             ),
           ),
         ),
@@ -881,6 +885,32 @@ class _ReaderScreenState extends State<ReaderScreen> {
       color: Colors.white70, fontSize: 12, shadows: [Shadow(blurRadius: 4)]);
 
   // ---------- 화면을 보였을 때: 상태 칩 + 이동 막대 ----------
+  /// 그려진 하단 패널 · 작은 쪽 표시의 높이 (시스템 영역 포함, 레이아웃 뒤에 알려 와요)
+  double _panelHeight = 0, _miniHeight = 0;
+
+  void _reportPanel(Size size) {
+    if (mounted && size.height != _panelHeight) {
+      setState(() => _panelHeight = size.height);
+    }
+  }
+
+  void _reportMini(Size size) {
+    if (mounted && size.height != _miniHeight) {
+      setState(() => _miniHeight = size.height);
+    }
+  }
+
+  /// 번역 오버레이가 비킬 아래쪽 바: 메뉴가 보이면 하단 컨트롤 바,
+  /// 숨기면 작은 쪽 표시(아래 6px 띄움 포함). 높이는 시스템 하단 영역을 뺀 값이고,
+  /// 아직 재지 못한 첫 프레임에는 대략값을 써요.
+  SheetBottomBar _overlayBottomBar() {
+    final vp = MediaQuery.viewPaddingOf(context).bottom;
+    final h = _ui
+        ? (_panelHeight > 0 ? _panelHeight - vp : 112.0)
+        : (_miniHeight > 0 ? _miniHeight - vp + 6 : 30.0);
+    return SheetBottomBar(height: h < 0 ? 0 : h, visible: true);
+  }
+
   /// 하단 컨트롤 바 높이 (그 안의 시스템 하단 영역은 빼고). 안 보이면 0
   final _bottomPanelKey = GlobalKey();
   double _bottomBarHeight() {
@@ -904,50 +934,53 @@ class _ReaderScreenState extends State<ReaderScreen> {
       left: 0,
       right: 0,
       bottom: 0,
-      child: Container(
-        key: _bottomPanelKey,
-        color: Colors.black.withValues(alpha: 0.65),
-        child: SafeArea(
-          top: false,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (_turning)
-              LinearProgressIndicator(
-                value: _turnProgress,
-                minHeight: 2,
-                backgroundColor: Colors.white12,
-                color: const Color(0xFF8BD5A8),
-              ),
-            _statusChips(),
-            Row(children: [
-              IconButton(
-                tooltip: reversed ? '다음 쪽' : '이전 쪽',
-                color: Colors.white,
-                disabledColor: Colors.white24,
-                icon: const Icon(Icons.chevron_left),
-                onPressed: leftDisabled ? null : leftAction,
-              ),
-              Expanded(
-                child: Directionality(
-                  textDirection:
-                      reversed ? TextDirection.rtl : TextDirection.ltr,
-                  child: Slider(
-                    value: _page.toDouble(),
-                    max: (_count - 1).toDouble().clamp(1, double.infinity),
-                    divisions: _count > 1 ? _count - 1 : null,
-                    label: '${_page + 1}쪽',
-                    onChanged: (v) => _go(v.round()),
+      child: SizeReporter(
+        onSize: _reportPanel,
+        child: Container(
+          key: _bottomPanelKey,
+          color: Colors.black.withValues(alpha: 0.65),
+          child: SafeArea(
+            top: false,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (_turning)
+                LinearProgressIndicator(
+                  value: _turnProgress,
+                  minHeight: 2,
+                  backgroundColor: Colors.white12,
+                  color: const Color(0xFF8BD5A8),
+                ),
+              _statusChips(),
+              Row(children: [
+                IconButton(
+                  tooltip: reversed ? '다음 쪽' : '이전 쪽',
+                  color: Colors.white,
+                  disabledColor: Colors.white24,
+                  icon: const Icon(Icons.chevron_left),
+                  onPressed: leftDisabled ? null : leftAction,
+                ),
+                Expanded(
+                  child: Directionality(
+                    textDirection:
+                        reversed ? TextDirection.rtl : TextDirection.ltr,
+                    child: Slider(
+                      value: _page.toDouble(),
+                      max: (_count - 1).toDouble().clamp(1, double.infinity),
+                      divisions: _count > 1 ? _count - 1 : null,
+                      label: '${_page + 1}쪽',
+                      onChanged: (v) => _go(v.round()),
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: reversed ? '이전 쪽' : '다음 쪽',
-                color: Colors.white,
-                disabledColor: Colors.white24,
-                icon: const Icon(Icons.chevron_right),
-                onPressed: rightDisabled ? null : rightAction,
-              ),
+                IconButton(
+                  tooltip: reversed ? '이전 쪽' : '다음 쪽',
+                  color: Colors.white,
+                  disabledColor: Colors.white24,
+                  icon: const Icon(Icons.chevron_right),
+                  onPressed: rightDisabled ? null : rightAction,
+                ),
+              ]),
             ]),
-          ]),
+          ),
         ),
       ),
     );

@@ -191,4 +191,39 @@ void main() {
     expect(pad.bottom, closeTo(24 + (panel.height - 48) + 48, 0.01));
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets('뷰어 오버레이: 메뉴가 보이면 하단 패널 위, 숨기면 작은 쪽 표시 위', (t) async {
+    t.view.physicalSize = const Size(412, 915);
+    t.view.devicePixelRatio = 1;
+    t.view.viewPadding = const FakeViewPadding(bottom: 48);
+    t.view.padding = const FakeViewPadding(bottom: 48);
+    addTearDown(t.view.reset);
+    await t.runAsync(() => ts.update((s) {
+          s.source = TranslationSourceKind.localFolder;
+          s.localPath = tmp.path;
+        }));
+    await open(t);
+    final overlay = find.byKey(const Key('mt-overlay-phone'));
+    expect(overlay, findsOneWidget);
+    final panelTop = t
+        .getRect(find
+            .ancestor(of: find.byType(Slider), matching: find.byType(Container))
+            .last)
+        .top;
+    expect(t.getRect(overlay).bottom, lessThanOrEqualTo(panelTop - 8 + 0.01));
+
+    // M: 메뉴 숨기기 → 작은 쪽 표시(1 / 3)만 남아요
+    await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+    for (var i = 0; i < 3; i++) {
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.byType(Slider), findsNothing);
+    final mini = t.getRect(find
+        .ancestor(of: find.text('1 / 3'), matching: find.byType(Container))
+        .first);
+    final r = t.getRect(overlay);
+    expect(r.bottom, lessThanOrEqualTo(mini.top - 8 + 0.01));
+    expect(r.bottom, greaterThan(mini.top - 40)); // 빈 공간이 크게 남지 않게
+    await t.pumpWidget(const SizedBox());
+  });
 }
