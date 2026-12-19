@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.19.0';
-const int appBuild = 43;
+const String appVersion = '1.19.1';
+const int appBuild = 44;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.19.1', '업데이트 무결성 · 이어받기 · 호출 제한 보강', [
+    '받은 업데이트는 SHA-256 확인값이 있고 맞을 때만 설치 준비 — 확인값이 없거나 다르면 받은 파일을 바로 지워요',
+    '끊긴 다운로드는 이어받고(Range), 앱을 켜면 오래된 받다 만 파일 · 지난 APK를 정리해요 · 확인 · 받기 · 설치 상태는 회전하거나 2단 보기를 바꿔도 그대로',
+    'GitHub 확인은 캐시(ETag)를 써서 덜 부르고, 호출 제한에 걸리면 알려 준 시간까지 쉬어요 · RC 버전은 정식 업데이트로 안내하지 않아요',
+  ]),
   PatchNote('1.19.0', '웹툰 여백 압축 · 시리즈 묶기 · 2단 보기 · 볼륨 키', [
     '웹툰 세로 스크롤에서 컷 사이 긴 빈 여백을 줄여 보여 줘요 (끔 · 약하게 · 강하게, 보던 위치 유지) · 2쪽 보기 짝이 어긋나면 "한 쪽 밀기"로 바로 맞추고 작품마다 기억해요',
     '볼륨 키로 쪽 · 화 · 시리즈 권 넘기기 (위/아래 키 따로 지정, 끄면 평소처럼 음량) · 서재에서 "작품명 1권 · 2권"을 한 시리즈 카드로 묶어 전체 진행률 · 이어보기',

@@ -254,6 +254,14 @@ jobs:
             fi
           fi
 
+      # 설치 권한 · FileProvider 가 실제 APK 에 들어갔는지 (패키지명 = authority 접두어)
+      - name: Verify install permission and FileProvider authority
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          aapt2=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2
+          "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$RUNNER_TEMP/manifest.txt"
+          python3 tool/verify_release_assets.py manifest "$RUNNER_TEMP/manifest.txt" --package com.toonhub.toonhub
+
       - name: Remove signing files
         if: always()
         run: rm -f android/key.properties "$RUNNER_TEMP/grand-library-release.jks"
@@ -279,17 +287,24 @@ jobs:
           else
             tag="v$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')"
           fi
-          case "$tag" in v*) ;; *) echo "::error::Release 태그는 v 로 시작해야 해요: $tag"; exit 1;; esac
+          # vX.Y.Z (정식) 또는 vX.Y.Z-rc.N · -beta.N (프리릴리스)만
+          kind=$(python3 tool/release_notes.py "$tag" --kind) || exit 1
           # 태그 버전 = 앱 버전 (pubspec · app_info) 이어야 올려요 — 잘못 붙인 태그로 엉뚱한 APK가 올라가지 않게
           python3 tool/release_notes.py "$tag" --check-version > /dev/null
           # 덮어쓰기 설치가 되는 고정 키 APK만 Release 에 올려요
           if [ "$GL_SIGNING" != "release" ]; then
             echo "::error::고정 서명 키(Secrets)가 없어 debug 키로 서명됐어요. Release 에는 올리지 않아요."; exit 1
           fi
-          prev=$(git describe --tags --abbrev=0 --match 'v*' "HEAD^" 2>/dev/null || true)
+          # 정식 Release 본문의 '지난 버전'은 정식 태그끼리 (RC 태그는 빼요)
+          if [ "$kind" = "stable" ]; then
+            prev=$(git describe --tags --abbrev=0 --match 'v*' --exclude 'v*-*' "HEAD^" 2>/dev/null || true)
+          else
+            prev=$(git describe --tags --abbrev=0 --match 'v*' "HEAD^" 2>/dev/null || true)
+          fi
           echo "GL_TAG=$tag" >> "$GITHUB_ENV"
           echo "GL_PREV_TAG=$prev" >> "$GITHUB_ENV"
-          echo "Release 태그: $tag (이전: ${prev:-없음})"
+          echo "GL_KIND=$kind" >> "$GITHUB_ENV"
+          echo "Release 태그: $tag ($kind, 이전: ${prev:-없음})"
 
       - name: Release — 제목 · 본문 · 파일 준비
         if: env.GL_RELEASE == 'true'
@@ -298,6 +313,8 @@ jobs:
           out="$RUNNER_TEMP/release/grand-library-$GL_TAG.apk"
           cp build/app/outputs/flutter-apk/app-release.apk "$out"
           (cd "$RUNNER_TEMP/release" && sha256sum "grand-library-$GL_TAG.apk" > "grand-library-$GL_TAG.apk.sha256")
+          # APK 마다 .sha256: 0바이트 · 누락 · 형식 · 해시 일치 확인 (하나라도 틀리면 올리지 않아요)
+          python3 tool/verify_release_assets.py local "$RUNNER_TEMP/release"
           python3 tool/release_notes.py "$GL_TAG" --prev-tag "$GL_PREV_TAG" --sha256 "$GL_CERT_SHA256" \
             --title-out "$RUNNER_TEMP/release/title.txt" --notes-out "$RUNNER_TEMP/release/notes.md"
           cat "$RUNNER_TEMP/release/title.txt"; echo; cat "$RUNNER_TEMP/release/notes.md"
@@ -308,17 +325,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           d="$RUNNER_TEMP/release"
+          # 올리기 직전 한 번 더 (APK 와 .sha256 둘 다 있어야만)
+          python3 tool/verify_release_assets.py local "$d"
           files=("$d/grand-library-$GL_TAG.apk" "$d/grand-library-$GL_TAG.apk.sha256")
           title=$(cat "$d/title.txt")
+          # RC · 베타는 프리릴리스로, releases/latest 에는 정식만
+          if [ "$GL_KIND" = "prerelease" ]; then
+            flags=(--prerelease --latest=false)
+            edit_flags=(--prerelease --latest=false)
+          else
+            flags=(--latest)
+            edit_flags=(--prerelease=false --latest)
+          fi
           if gh release view "$GL_TAG" > /dev/null 2>&1; then
-            # 이미 있으면: 같은 이름 파일은 바꿔 끼우고 제목 · 본문을 새로 맞춰요
+            # 이미 있으면: 같은 이름 파일은 바꿔 끼우고 제목 · 본문 · 종류를 새로 맞춰요
             gh release upload "$GL_TAG" "${files[@]}" --clobber
-            gh release edit "$GL_TAG" --title "$title" --notes-file "$d/notes.md"
+            gh release edit "$GL_TAG" --title "$title" --notes-file "$d/notes.md" "${edit_flags[@]}"
           else
             # 없으면 새로 (수동 실행으로 태그가 없을 땐 이 커밋에 태그를 만들어요)
             gh release create "$GL_TAG" "${files[@]}" --title "$title" \
-              --notes-file "$d/notes.md" --target "$(git rev-parse HEAD)"
+              --notes-file "$d/notes.md" --target "$(git rev-parse HEAD)" "${flags[@]}"
           fi
+          # 올라간 자산 확인: 모든 APK 에 .sha256 · 0바이트 없음 · 프리릴리스 표시 · releases/latest
+          gh release view "$GL_TAG" --json tagName,isPrerelease,assets > "$d/release.json"
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name 2>/dev/null || true)
+          python3 tool/verify_release_assets.py remote "$d/release.json" \
+            --tag "$GL_TAG" --kind "$GL_KIND" ${latest:+--latest "$latest"}
+          # 올라간 .sha256 내용이 만든 것과 같은지
+          rm -rf "$d/check" && mkdir -p "$d/check"
+          gh release download "$GL_TAG" -p "grand-library-$GL_TAG.apk.sha256" -D "$d/check"
+          cmp "$d/check/grand-library-$GL_TAG.apk.sha256" "$d/grand-library-$GL_TAG.apk.sha256"
           url=$(gh release view "$GL_TAG" --json url -q .url)
           echo "### GitHub Release" >> "$GITHUB_STEP_SUMMARY"
           echo "- [$title]($url)" >> "$GITHUB_STEP_SUMMARY"

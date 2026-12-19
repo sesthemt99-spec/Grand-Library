@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../app_info.dart';
+import 'update_state.dart';
+import 'updater_store.dart';
 
 /// GitHub Releases 로 새 버전 확인.
 ///
@@ -34,6 +34,10 @@ List<int>? parseVersion(String s) {
   }
   return out;
 }
+
+/// RC · 베타 · 알파 · pre 태그 (v1.20.0-rc.1, 1.20.0-beta 등)
+bool isPrereleaseTag(String tag) =>
+    RegExp(r'^v?\d+(\.\d+)*-', caseSensitive: false).hasMatch(tag.trim());
 
 /// a > b 면 양수, 같으면 0, 작으면 음수. 읽을 수 없으면 0 (= 새 버전 아님)
 int compareVersions(String a, String b) {
@@ -78,6 +82,8 @@ class ReleaseInfo {
     final tag = j['tag_name'];
     if (tag is! String || tag.isEmpty) return null;
     if (j['draft'] == true || j['prerelease'] == true) return null;
+    // RC · 베타 태그(v1.20.0-rc.1 등)는 정식 업데이트 계산에 섞지 않아요
+    if (isPrereleaseTag(tag)) return null;
     ReleaseAsset? apk, sha;
     final assets = j['assets'];
     if (assets is List) {
@@ -134,37 +140,37 @@ String summarizeNotes(String body, {int maxLines = 10, int maxChars = 700}) {
   return lines.join('\n') + (truncated ? '\n…' : '');
 }
 
-enum UpdateStatus {
-  /// 새 버전 + APK 있음
-  available,
-
-  /// 최신 버전 사용 중
-  upToDate,
+/// 확인 결과
+class UpdateCheckResult {
+  /// available · upToDate · failed (자동 확인 간격 안이면 idle)
+  final UpdatePhase phase;
+  final ReleaseInfo? release;
+  final UpdateErrorCode? error;
+  final String? message;
 
   /// 새 버전이지만 '이 버전 건너뛰기'로 넘긴 버전 (자동 확인에서만)
-  skipped,
+  final bool skipped;
 
-  /// 새 버전이지만 APK 파일이 아직 없음 (빌드 중 등)
-  noApk,
+  /// 304 Not Modified (ETag 캐시로 답함)
+  final bool fromCache;
 
-  /// 최근에 확인해서 이번엔 건너뜀 (자동 확인에서만)
-  throttled,
+  /// 쿨다운이 끝나는 시각 (rateLimited 일 때)
+  final DateTime? retryAt;
 
-  /// 호출 제한 (GitHub API rate limit)
-  rateLimited,
+  const UpdateCheckResult(
+    this.phase, {
+    this.release,
+    this.error,
+    this.message,
+    this.skipped = false,
+    this.fromCache = false,
+    this.retryAt,
+  });
 
-  /// 네트워크 · 서버 오류
-  error,
+  bool get throttled => phase == UpdatePhase.idle;
 }
 
-class UpdateResult {
-  final UpdateStatus status;
-  final ReleaseInfo? release;
-  final String? message;
-  const UpdateResult(this.status, {this.release, this.message});
-}
-
-/// HTTP GET 결과 (테스트에서 바꿔 끼울 수 있게 단순화)
+/// HTTP GET 결과 (테스트에서 바꿔 끼울 수 있게 단순화). 헤더 이름은 소문자.
 class HttpResult {
   final int status;
   final String body;
@@ -172,9 +178,12 @@ class HttpResult {
   const HttpResult(this.status, this.body, [this.headers = const {}]);
 }
 
-typedef HttpGet = Future<HttpResult> Function(Uri url);
+typedef HttpGet = Future<HttpResult> Function(Uri url,
+    {Map<String, String> headers});
 
-Future<HttpResult> defaultHttpGet(Uri url) async {
+/// 연결 실패는 [UpdateFailure] (network · timeout) 로 던져요
+Future<HttpResult> defaultHttpGet(Uri url,
+    {Map<String, String> headers = const {}}) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   try {
     final req = await client.getUrl(url);
@@ -182,23 +191,34 @@ Future<HttpResult> defaultHttpGet(Uri url) async {
       ..set(HttpHeaders.acceptHeader, 'application/vnd.github+json')
       ..set('X-GitHub-Api-Version', '2022-11-28')
       ..set(HttpHeaders.userAgentHeader, 'GrandLibrary/$appVersion');
+    headers.forEach(req.headers.set);
     final res = await req.close().timeout(const Duration(seconds: 12));
     final body = await res
         .transform(utf8.decoder)
         .join()
         .timeout(const Duration(seconds: 12));
-    final headers = <String, String>{};
-    res.headers.forEach((k, v) => headers[k.toLowerCase()] = v.join(','));
-    return HttpResult(res.statusCode, body, headers);
+    final h = <String, String>{};
+    res.headers.forEach((k, v) => h[k.toLowerCase()] = v.join(','));
+    return HttpResult(res.statusCode, body, h);
+  } on TimeoutException {
+    throw const UpdateFailure(UpdateErrorCode.timeout);
+  } on SocketException catch (e) {
+    throw UpdateFailure(UpdateErrorCode.network, e.osError?.message);
+  } on HttpException catch (e) {
+    throw UpdateFailure(UpdateErrorCode.network, e.message);
+  } on HandshakeException {
+    throw const UpdateFailure(UpdateErrorCode.network, 'TLS');
   } finally {
     client.close(force: true);
   }
 }
 
+/// GitHub `releases/latest` 확인.
+/// - `If-None-Match` 로 ETag 캐시 → 304 면 저장해 둔 본문으로 답해요 (호출 제한에도 덜 걸림)
+/// - 403/429 호출 제한: `Retry-After` / `X-RateLimit-Reset` 까지 쿨다운 — 그동안은 네트워크를 쓰지 않아요
+/// - 모든 키는 `grand_library_updater:` 로 격리 ([UpdaterStore])
+/// - 예외를 밖으로 던지지 않아요 (앱 사용을 방해하지 않게)
 class UpdateChecker {
-  static const skipKey = 'update.skipVersion';
-  static const lastCheckKey = 'update.lastCheckMs';
-
   /// 자동 확인은 이 간격보다 자주 하지 않아요 (GitHub 비로그인 호출은 시간당 60회)
   static const autoInterval = Duration(hours: 3);
 
@@ -216,77 +236,115 @@ class UpdateChecker {
   static final instance = UpdateChecker();
 
   Future<String?> skippedVersion() async =>
-      (await SharedPreferences.getInstance()).getString(skipKey);
+      (await UpdaterStore.open()).skippedVersion;
 
   Future<void> skip(String version) async =>
-      (await SharedPreferences.getInstance()).setString(skipKey, version);
+      (await UpdaterStore.open()).skippedVersion = version;
 
-  /// [manual]: 설정의 '업데이트 확인' 버튼 — 간격 · 건너뛴 버전 무시, 오류 문구 채움.
-  /// 예외를 밖으로 던지지 않아요 (앱 사용을 방해하지 않게).
-  Future<UpdateResult> check({bool manual = false}) async {
-    final prefs = await SharedPreferences.getInstance();
+  /// [manual]: 설정의 '업데이트 확인' — 자동 간격 · 건너뛴 버전은 무시 (쿨다운은 지켜요)
+  Future<UpdateCheckResult> check({bool manual = false}) async {
+    final store = await UpdaterStore.open();
+    final t = now();
+    // 호출 제한 쿨다운 중이면 네트워크를 쓰지 않아요 (수동 확인도)
+    final cool = store.cooldownUntil;
+    if (cool != null) {
+      if (t.isBefore(cool)) return _rateLimited(cool, t);
+      store.clearCooldown();
+    }
     if (!manual) {
-      final last = prefs.getInt(lastCheckKey);
-      if (last != null &&
-          now().difference(DateTime.fromMillisecondsSinceEpoch(last)) <
-              autoInterval) {
-        return const UpdateResult(UpdateStatus.throttled);
+      final last = store.lastCheck;
+      if (last != null && t.difference(last) < autoInterval) {
+        return const UpdateCheckResult(UpdatePhase.idle);
       }
     }
+    final etag = store.etag;
+    final cached = store.cachedBody;
     HttpResult r;
     try {
-      r = await get(latestReleaseApi);
-    } catch (e) {
-      return const UpdateResult(UpdateStatus.error,
-          message: '업데이트 서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
+      r = await get(latestReleaseApi, headers: {
+        if (etag != null && cached != null) 'If-None-Match': etag,
+      });
+    } on UpdateFailure catch (e) {
+      return UpdateCheckResult(UpdatePhase.failed,
+          error: e.code, message: e.code.message);
+    } on TimeoutException {
+      return const UpdateCheckResult(UpdatePhase.failed,
+          error: UpdateErrorCode.timeout,
+          message: '응답이 너무 늦어요. 잠시 후 다시 시도해 주세요.');
+    } catch (_) {
+      return UpdateCheckResult(UpdatePhase.failed,
+          error: UpdateErrorCode.network,
+          message: UpdateErrorCode.network.message);
     }
-    if (r.status == 403 || r.status == 429) {
-      final remaining = r.headers['x-ratelimit-remaining'];
-      if (r.status == 429 ||
-          remaining == '0' ||
-          r.body.contains('rate limit')) {
-        final reset = int.tryParse(r.headers['x-ratelimit-reset'] ?? '');
-        var when = '잠시 후';
-        if (reset != null) {
-          final mins = DateTime.fromMillisecondsSinceEpoch(reset * 1000)
-              .difference(now())
-              .inMinutes;
-          if (mins > 0) when = '$mins분 뒤';
-        }
-        return UpdateResult(UpdateStatus.rateLimited,
-            message: 'GitHub 확인 횟수 제한에 걸렸어요. $when 다시 확인해 주세요.');
-      }
+
+    if (_isRateLimit(r)) {
+      final until = cooldownUntilFrom(r.headers, t);
+      store.setCooldown(until, 'HTTP ${r.status}');
+      return _rateLimited(until, t);
     }
-    if (r.status == 404) {
-      await prefs.setInt(lastCheckKey, now().millisecondsSinceEpoch);
-      return const UpdateResult(UpdateStatus.upToDate,
+
+    var fromCache = false;
+    String body;
+    if (r.status == 304 && cached != null) {
+      body = cached;
+      fromCache = true;
+    } else if (r.status == 404) {
+      store.lastCheck = t;
+      store.clearCache();
+      return const UpdateCheckResult(UpdatePhase.upToDate,
           message: '아직 올라온 릴리스가 없어요.');
-    }
-    if (r.status != 200) {
-      return UpdateResult(UpdateStatus.error,
+    } else if (r.status != 200) {
+      return UpdateCheckResult(UpdatePhase.failed,
+          error: UpdateErrorCode.httpError,
           message: '업데이트 정보를 받지 못했어요 (HTTP ${r.status}).');
+    } else {
+      body = r.body;
     }
+
     ReleaseInfo? rel;
     try {
-      rel = ReleaseInfo.fromJson(jsonDecode(r.body));
+      rel = ReleaseInfo.fromJson(jsonDecode(body));
     } catch (_) {
       rel = null;
     }
     if (rel == null || parseVersion(rel.tag) == null) {
-      return const UpdateResult(UpdateStatus.error,
-          message: '업데이트 정보를 읽지 못했어요.');
+      if (fromCache) store.clearCache(); // 이상한 캐시는 버리고 다음엔 새로
+      return const UpdateCheckResult(UpdatePhase.failed,
+          error: UpdateErrorCode.invalidResponse, message: '업데이트 정보를 읽지 못했어요.');
     }
-    await prefs.setInt(lastCheckKey, now().millisecondsSinceEpoch);
+    if (!fromCache) store.saveResponse(r.headers['etag'], body);
+    store.lastCheck = t;
+
     if (compareVersions(rel.version, currentVersion) <= 0) {
-      return UpdateResult(UpdateStatus.upToDate, release: rel);
+      return UpdateCheckResult(UpdatePhase.upToDate,
+          release: rel, fromCache: fromCache);
     }
     if (rel.apk == null) {
-      return UpdateResult(UpdateStatus.noApk,
-          release: rel, message: '${rel.tag}이 나왔지만 아직 APK 파일이 준비되지 않았어요.');
+      return UpdateCheckResult(UpdatePhase.failed,
+          release: rel,
+          error: UpdateErrorCode.noApkAsset,
+          fromCache: fromCache,
+          message: '${rel.tag}이 나왔지만 아직 APK 파일이 준비되지 않았어요.');
     }
-    if (!manual && prefs.getString(skipKey) == rel.version) {
-      return UpdateResult(UpdateStatus.skipped, release: rel);
-    }
-    return UpdateResult(UpdateStatus.available, release: rel);
+    final skipped = !manual && store.skippedVersion == rel.version;
+    return UpdateCheckResult(UpdatePhase.available,
+        release: rel, skipped: skipped, fromCache: fromCache);
+  }
+
+  static bool _isRateLimit(HttpResult r) {
+    if (r.status == 429) return true;
+    if (r.status != 403) return false;
+    return r.headers['x-ratelimit-remaining'] == '0' ||
+        r.headers.containsKey('retry-after') ||
+        r.body.toLowerCase().contains('rate limit');
+  }
+
+  UpdateCheckResult _rateLimited(DateTime until, DateTime t) {
+    final mins = until.difference(t).inMinutes;
+    final when = mins >= 1 ? '$mins분 뒤' : '잠시 후';
+    return UpdateCheckResult(UpdatePhase.failed,
+        error: UpdateErrorCode.rateLimited,
+        retryAt: until,
+        message: 'GitHub 확인 횟수 제한에 걸렸어요. $when 다시 확인해 주세요.');
   }
 }
