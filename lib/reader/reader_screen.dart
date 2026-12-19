@@ -95,7 +95,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final tr = _tr;
     if (tr == null || !mounted) return;
     await showTranslationBottomSheet(context,
-        session: tr, pages: _visiblePages, loadImage: _pageBytes);
+        session: tr,
+        pages: _visiblePages,
+        loadImage: _pageBytes,
+        bottomBar: SheetBottomBar(height: _bottomBarHeight(), visible: _ui));
   }
 
   /// 이 작품의 읽기 방향 (작품별로 저장, 없으면 기본 방향)
