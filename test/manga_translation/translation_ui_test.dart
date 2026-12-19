@@ -165,21 +165,36 @@ void main() {
     });
   }
 
-  testWidgets('실시간 번역 버튼: 기본 꺼짐 → 이유 표시, 켜도 엔진 미설정이면 비활성', (t) async {
+  testWidgets('실시간 번역 버튼: 꺼져 있거나 엔진이 없으면 눌렀을 때 이유를 바로 보여요 (무반응 없음)', (t) async {
     final s = await session(t);
     await openSheet(t, s, 400, const [VisiblePage(4)]);
     final btn = find.byKey(const Key('mt-ondemand-4'));
     expect(btn, findsOneWidget);
-    expect(t.widget<ButtonStyleButton>(btn).onPressed, isNull);
+    expect(t.widget<ButtonStyleButton>(btn).onPressed, isNotNull);
     expect(find.textContaining('꺼져 있어요'), findsOneWidget);
-
-    await t.runAsync(() => settings.update((x) => x.onDemand = true));
+    expect(find.byKey(const Key('mt-sheet-ondemand-toggle')), findsOneWidget);
+    await t.tap(btn);
     await t.pump();
-    expect(t.widget<ButtonStyleButton>(btn).onPressed, isNull);
-    expect(find.text('번역 엔진: 엔진 미설정'), findsOneWidget);
+    expect(find.byKey(const Key('mt-ondemand-status-4')), findsOneWidget);
+
+    // 시트 안에서 바로 켜기 → 이번엔 엔진 미설정 이유
+    await t.runAsync(() async {
+      await t.tap(find.byKey(const Key('mt-sheet-ondemand-toggle')));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await t.pump();
+    expect(settings.onDemand, isTrue);
+    expect(find.byKey(const Key('mt-sheet-ondemand-toggle')), findsNothing);
+    await t.tap(btn);
+    await t.pump();
+    expect(
+        find.descendant(
+            of: find.byKey(const Key('mt-ondemand-status-4')),
+            matching: find.textContaining('번역 엔진이 준비되지 않았어요')),
+        findsOneWidget);
   });
 
-  testWidgets('엔진이 있으면 1장 요청 → 배지 · 다시 누를 일 없음', (t) async {
+  testWidgets('엔진이 있으면 1장 요청 → 배지 · 받은 줄 수 · 다시 번역 버튼', (t) async {
     final tr = FakeTranslator();
     final s = await session(t, translator: tr);
     await t.runAsync(() => settings.update((x) => x.onDemand = true));
@@ -195,7 +210,8 @@ void main() {
     expect(tr.calls, 1);
     expect(find.text('안녕 5'), findsOneWidget);
     expect(find.byKey(const Key('mt-ondemand-badge')), findsOneWidget);
-    expect(find.byKey(const Key('mt-ondemand-4')), findsNothing);
+    expect(find.byKey(const Key('mt-ondemand-again-4')), findsOneWidget);
+    expect(find.textContaining('1줄 받았어요'), findsWidgets);
     expect(
         File(p.join(tmp.path, 'cache', 'ondemand_cache', '다크_개더링_84_p5.json'))
             .existsSync(),

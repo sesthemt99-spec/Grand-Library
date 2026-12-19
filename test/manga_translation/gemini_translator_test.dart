@@ -114,7 +114,7 @@ void main() {
               }),
               page: 1),
           throwsA(isA<OnDemandFailure>()
-              .having((e) => e.code, 'c', OnDemandErrorCode.engineFailed)));
+              .having((e) => e.code, 'c', OnDemandErrorCode.badResponse)));
       expect(
           () => parseGeminiResponse(
               jsonEncode({

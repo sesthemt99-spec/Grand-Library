@@ -6,6 +6,7 @@ import '../drive_remote_adapter.dart';
 import '../gemini_translator.dart';
 import '../manga_sync_service.dart';
 import '../ondemand_translator.dart';
+import '../translation_log.dart';
 import '../translation_settings.dart';
 
 /// 설정 > 읽기 · 뷰어 > 만화 번역
@@ -201,8 +202,10 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
                       ButtonSegment(value: e, label: Text(e.label)),
                   ],
                   selected: {t.engine},
-                  onSelectionChanged: (v) =>
-                      t.update((s) => s.engine = v.first),
+                  onSelectionChanged: (v) => t.update((s) {
+                    s.engine = v.first;
+                    s.enableOnDemandIfReady();
+                  }),
                 ),
               ),
             ),
@@ -227,8 +230,11 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
                           setState(() => _hideGemKey = !_hideGemKey),
                     ),
                   ),
-                  onChanged: (v) =>
-                      t.update((s) => s.geminiApiKey = cleanApiKey(v)),
+                  onChanged: (v) => t.update((s) {
+                    final wasEmpty = s.geminiApiKey.isEmpty;
+                    s.geminiApiKey = cleanApiKey(v);
+                    if (wasEmpty) s.enableOnDemandIfReady();
+                  }),
                 ),
               ),
               Padding(
@@ -275,6 +281,42 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
                 ),
               ),
             ],
+            ListenableBuilder(
+              listenable: TranslationLog.instance,
+              builder: (context, _) {
+                final log = TranslationLog.instance.entries.reversed.toList();
+                return ExpansionTile(
+                  key: const Key('mt-log'),
+                  leading: const Icon(Icons.receipt_long_outlined),
+                  title: const Text('최근 번역 기록 (진단)'),
+                  subtitle: Text(
+                      log.isEmpty
+                          ? '아직 없어요'
+                          : '${log.length}개 · 마지막: ${log.first.message}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                  children: [
+                    for (final e in log.take(30))
+                      ListTile(
+                        dense: true,
+                        leading: Icon(
+                            e.isError ? Icons.error_outline : Icons.check,
+                            size: 18,
+                            color: e.isError
+                                ? Theme.of(context).colorScheme.error
+                                : null),
+                        title: Text(e.message),
+                        subtitle: Text('${e.timeLabel} · ${e.tag}'),
+                      ),
+                    if (log.isNotEmpty)
+                      TextButton(
+                        onPressed: TranslationLog.instance.clear,
+                        child: const Text('기록 지우기'),
+                      ),
+                  ],
+                );
+              },
+            ),
             ListTile(
               key: const Key('mt-clear-cache'),
               leading: const Icon(Icons.delete_sweep_outlined),

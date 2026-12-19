@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.22.0';
-const int appBuild = 59;
+const String appVersion = '1.22.1';
+const int appBuild = 60;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.22.1', '실시간 번역 버튼 무반응 수정', [
+    '"실시간 번역 (1장)"이 꺼져 있거나 엔진이 준비되지 않았을 때 누르면 아무 일도 없던 문제 — 이제 이유를 버튼 아래 · 스낵바로 바로 알려 주고, 시트 안에서 실시간 번역을 켤 수 있어요 · Gemini를 고르고 키를 넣으면 실시간 번역이 자동으로 켜져요',
+    'Gemini 응답 결과를 숨기지 않아요: HTTP 400 · 403 · 404 · 429 · 시간 초과 · 응답 해석 실패를 그대로 보여 주고, 성공하면 받은 줄 수 · 말풍선 위치 수를 알려 줘요 · 저장된 결과는 "다시 번역"으로 새로 받을 수 있어요',
+    '설정 > 만화 번역 > 최근 번역 기록(진단)에서 버튼 → 조건 → 요청 → 응답 → 저장 단계를 볼 수 있어요 (키는 남기지 않아요)',
+  ]),
   PatchNote('1.22.0', 'Gemini 실시간 번역 · 말풍선 오버레이', [
     '실시간 보조 번역 엔진으로 Google AI Studio의 Gemini API(Flash · Flash-Lite)를 쓸 수 있어요 — 현재 쪽 1장만 보내 말풍선 위치 · 원문 · 번역 · 비고를 받고, "실시간 · 미확정"으로 기기에만 저장해요 (키는 Drive 키와 따로 · 백업 제외, 429면 알려 준 시간만큼 쉬어요)',
     '그림 위 표시 방식: 말풍선 오버레이 · 하단 자막 패널 · 컷 번호 배지 — 말풍선 칩을 누르면 원문 ↔ 번역, 좁은 말풍선은 아이콘 칩 → 팝업, 2쪽 펼침 · 확대 · 이동을 따라가요. 위치가 없는 쪽은 자동으로 패널',

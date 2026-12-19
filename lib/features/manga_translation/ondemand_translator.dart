@@ -14,6 +14,7 @@ import 'dart:typed_data';
 
 import 'manga_sync_service.dart';
 import 'models.dart';
+import 'translation_log.dart';
 
 enum OnDemandErrorCode {
   /// 설정에서 꺼져 있음 (기본)
@@ -38,7 +39,13 @@ enum OnDemandErrorCode {
   engineRejected,
 
   /// 다른 쪽을 번역하는 중 (한 번에 1장만)
-  busy;
+  busy,
+
+  /// 연결 안 됨 · 시간 초과
+  network,
+
+  /// 응답을 읽지 못함 (JSON 파싱 실패 · 빈 응답 · 차단)
+  badResponse;
 
   String get message => switch (this) {
         disabled => '실시간 번역이 꺼져 있어요 (설정 > 만화 번역)',
@@ -49,6 +56,8 @@ enum OnDemandErrorCode {
         rateLimited => '요청이 많아 잠시 쉬어요 (무료 등급 속도 제한)',
         engineRejected => 'API 키 또는 모델 ID를 확인해 주세요',
         busy => '다른 쪽을 번역하는 중이에요. 끝난 뒤 눌러 주세요',
+        network => '연결하지 못했어요 (네트워크 · 시간 초과)',
+        badResponse => '응답을 읽지 못했어요',
       };
 }
 
@@ -69,7 +78,8 @@ class OnDemandFailure implements Exception {
       final sec = (at.difference(now).inMilliseconds / 1000).ceil();
       return '${code.message} · $sec초 뒤 다시';
     }
-    return code.message;
+    // HTTP 상태 · 원인을 함께 (예: "API 키 또는 모델 ID를 확인해 주세요 (HTTP 404: …)")
+    return detail.isEmpty ? code.message : '${code.message} ($detail)';
   }
 
   @override
@@ -177,22 +187,41 @@ class OnDemandService {
     required Future<Uint8List?> Function() loadImage,
     String rawFile = '',
     Glossary? glossary,
+    bool force = false,
   }) async {
-    final hit = await cached(ref, page);
-    if (hit != null) return hit;
-    if (!isEnabled()) throw const OnDemandFailure(OnDemandErrorCode.disabled);
-    if (!translator.isConfigured) {
-      throw const OnDemandFailure(OnDemandErrorCode.engineNotConfigured);
-    }
     final key = '${ref.encode()}#$page';
+    mtLog('ondemand',
+        '요청 $key · 켜짐=${isEnabled()} · 엔진=${translator.label} · 준비=${translator.isConfigured}${force ? ' · 다시 번역' : ''}');
+    if (force) {
+      final f = paths.onDemand(ref, page);
+      if (await f.exists()) await f.delete();
+    } else {
+      final hit = await cached(ref, page);
+      if (hit != null) {
+        mtLog('ondemand', '기기 캐시 사용 (엔진 호출 없음) · ${hit.lines.length}줄');
+        return hit;
+      }
+    }
+    OnDemandFailure blocked(OnDemandFailure f) {
+      mtLog('ondemand', '막힘: ${f.code.name}', error: true);
+      return f;
+    }
+
+    if (!isEnabled()) {
+      throw blocked(const OnDemandFailure(OnDemandErrorCode.disabled));
+    }
+    if (!translator.isConfigured) {
+      throw blocked(
+          const OnDemandFailure(OnDemandErrorCode.engineNotConfigured));
+    }
     // 같은 쪽을 또 누르면 그 요청을 같이 기다리고, 다른 쪽이면 끝날 때까지 막아요
     if (_running != null) {
       if (_runningKey == key) return _running!;
-      throw const OnDemandFailure(OnDemandErrorCode.busy);
+      throw blocked(const OnDemandFailure(OnDemandErrorCode.busy));
     }
     final until = cooldownUntil;
     if (until != null && now().isBefore(until)) {
-      throw OnDemandFailure(OnDemandErrorCode.rateLimited, '', until);
+      throw blocked(OnDemandFailure(OnDemandErrorCode.rateLimited, '', until));
     }
     _runningKey = key;
     final fut = _run(ref, page, loadImage, rawFile, glossary).whenComplete(() {
@@ -212,12 +241,14 @@ class OnDemandService {
     try {
       image = await loadImage();
     } catch (e) {
+      mtLog('ondemand', '그림 읽기 실패: $e', error: true);
       throw OnDemandFailure(OnDemandErrorCode.noImage, '$e');
     }
     if (image == null || image.isEmpty) {
       throw const OnDemandFailure(OnDemandErrorCode.noImage);
     }
     calls++;
+    mtLog('ondemand', '엔진 호출 ${page}쪽 · 그림 ${image.length}바이트');
     final translator = this.translator;
     final PageTranslation raw;
     try {
@@ -227,8 +258,10 @@ class OnDemandService {
       if (e.code == OnDemandErrorCode.rateLimited) {
         cooldownUntil = e.retryAt ?? now().add(const Duration(seconds: 60));
       }
+      mtLog('ondemand', '실패: ${e.code.name} ${e.detail}', error: true);
       rethrow;
     } catch (e) {
+      mtLog('ondemand', '예상 못 한 오류: $e', error: true);
       throw OnDemandFailure(OnDemandErrorCode.engineFailed, '$e');
     }
     final result = PageTranslation(
@@ -243,8 +276,11 @@ class OnDemandService {
       await writeAtomic(
           paths.onDemand(ref, page), utf8.encode(jsonEncode(result.toJson())));
     } on FileSystemException catch (e) {
+      mtLog('ondemand', '저장 실패: ${e.message}', error: true);
       throw OnDemandFailure(OnDemandErrorCode.storage, e.message);
     }
+    mtLog('ondemand',
+        '저장 ${page}쪽 · ${result.lines.length}줄 (위치 ${result.lines.where((l) => l.box != null).length}개)');
     return result;
   }
 

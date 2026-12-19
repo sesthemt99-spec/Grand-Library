@@ -119,7 +119,7 @@ void main() {
               of: find.byKey(const Key('mt-sheet')),
               matching: find.byType(Scrollable)));
       await t.pumpAndSettle();
-      expect(find.text('번역 엔진: 엔진 미설정'), findsWidgets);
+      expect(find.textContaining('번역 엔진이 준비되지 않았어요'), findsWidgets);
       final rect = t.getRect(last);
       expect(rect.bottom, lessThanOrEqualTo(size.height - 48)); // 시스템 영역 위
       expect(rect.top, greaterThanOrEqualTo(0));
