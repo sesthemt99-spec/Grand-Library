@@ -389,25 +389,33 @@ void main() {
       expect(taps, ['sheet']);
     });
 
-    testWidgets('뷰어: 동기화 오류는 제목 옆 배지 → 설정 · 진단, 메뉴를 숨기면 위쪽 띠에', (t) async {
+    testWidgets('뷰어: 상단바 가운데(제목 옆)에 1줄 배지 → 설정 · 진단, 메뉴를 숨기면 따로 띄우지 않아요',
+        (t) async {
       screen(t);
-      // 없는 폴더 → 동기화 오류 (저장된 번역 없음)
+      // 없는 폴더 → 동기화 오류
       await t.runAsync(() => ts.update((s) {
             s.source = TranslationSourceKind.localFolder;
             s.localPath = p.join(tmp.path, 'nope', '다크 개더링', '84화');
           }));
-      // 경로로 84화를 알아보게 책은 그대로, 원격만 없음
       await openReader(t);
       final badge = find.byKey(const Key('mt-status-badge'));
       expect(find.text('동기화 오류'), findsOneWidget);
-      // 앱 바 안 (위쪽 띠)
-      expect(t.getRect(badge).bottom, lessThanOrEqualTo(24 + kToolbarHeight));
-      // 메뉴 숨기기 → 상태 표시줄 바로 아래
+      final r = t.getRect(badge);
+      // 상단바 안 · 가운데 쪽 (centerTitle: 제목 + 배지 묶음이 가운데)
+      expect(r.top, greaterThanOrEqualTo(24));
+      expect(r.bottom, lessThanOrEqualTo(24 + kToolbarHeight));
+      final group =
+          t.getRect(find.ancestor(of: badge, matching: find.byType(Row)).first);
+      expect((group.center.dx - 412 / 2).abs(), lessThan(90));
+      expect(t.widget<AppBar>(find.byType(AppBar)).centerTitle, isTrue);
+      // 메뉴 숨기기 → 배지도 함께 숨어요 (따로 띄우지 않음)
       await t.sendKeyEvent(LogicalKeyboardKey.keyM);
       await t.pump(const Duration(milliseconds: 50));
       expect(find.byType(AppBar), findsNothing);
-      expect(badge, findsOneWidget);
-      expect(t.getRect(badge).top, closeTo(24 + 4, 0.5));
+      expect(badge, findsNothing);
+      // 다시 보이면 배지 → 탭하면 설정
+      await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+      await t.pump(const Duration(milliseconds: 50));
       await t.tap(badge);
       await t.pumpAndSettle();
       expect(find.byType(TranslationSettingsPage), findsOneWidget);

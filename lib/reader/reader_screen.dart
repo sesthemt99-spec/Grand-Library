@@ -66,6 +66,45 @@ class _ReaderScreenState extends State<ReaderScreen> {
   // ---------- 만화 번역 (lib/features/manga_translation) ----------
   TranslationSession? _tr;
 
+  /// 설정에서 번역 폴더 · 실시간 보조 번역을 켜면, 열려 있는 뷰어에도 바로 세션을 붙여요
+  void _onTranslationSettings() {
+    if (!mounted || _count == 0) return;
+    if (_tr == null && TranslationSettings.instance.wantsSession) {
+      mtLog('reader', '설정이 바뀌어 번역 세션을 시작해요');
+      setState(_startTranslation);
+    }
+  }
+
+  /// 그림 위 패널의 "실시간 번역" 버튼 (시트를 열지 않고 바로 1장)
+  Future<void> _requestOnDemandFromOverlay(VisiblePage v) async {
+    final tr = _tr;
+    if (tr == null) return;
+    mtLog('reader', '${v.index + 1}쪽 실시간 번역 (그림 위 버튼)');
+    final messenger = ScaffoldMessenger.of(context);
+    final reason = tr.onDemandEnabled && tr.engineConfigured
+        ? null
+        : tr.settings.onDemandBlockReason();
+    if (reason != null) {
+      mtLog('reader', '막힘: $reason', error: true);
+      messenger.showSnackBar(SnackBar(content: Text(reason)));
+      return;
+    }
+    try {
+      final pt = await tr.requestOnDemand(v.index,
+          loadImage: () => _pageBytes(v.index), fileName: v.fileName ?? '');
+      messenger.showSnackBar(SnackBar(
+          content: Text(pt.lines.isEmpty
+              ? '${v.index + 1}쪽: 글자를 찾지 못했어요'
+              : '${v.index + 1}쪽: ${pt.lines.length}줄 받았어요 (실시간 · 미확정)')));
+    } on OnDemandFailure catch (e) {
+      messenger
+          .showSnackBar(SnackBar(content: Text(e.userMessage(DateTime.now()))));
+    } catch (e) {
+      mtLog('reader', '예상 못 한 오류: $e', error: true);
+      messenger.showSnackBar(SnackBar(content: Text('번역하지 못했어요: $e')));
+    }
+  }
+
   void _startTranslation() {
     _tr?.dispose();
     _tr = TranslationSession.maybeFor(widget.book.path, widget.book.title);
@@ -159,6 +198,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
     final tr = _tr;
     if (tr == null || !mounted) return;
+    // 진단: 보이는 쪽마다 확정본 · 실시간 상태 (확정본이 있는 쪽은 실시간 버튼이 없어요)
+    for (final v in _visiblePages) {
+      final confirmed = tr.confirmedFor(v.index, fileName: v.fileName) != null;
+      mtLog(
+          'reader',
+          '시트 열기 ${v.index + 1}쪽(${v.fileName ?? '메모리'}) · ${tr.ref}: '
+              '${confirmed ? '확정 번역 있음 → 실시간 버튼 없음' : '확정 번역 없음 → 실시간 가능'}'
+              ' · ${tr.settings.onDemandBlockReason() ?? '엔진 준비됨'}');
+    }
     await showTranslationBottomSheet(context,
         session: tr,
         pages: _visiblePages,
@@ -283,10 +331,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) => _jumpVertical(_page));
     }
     if (_count > 0) _startTranslation();
+    TranslationSettings.instance.addListener(_onTranslationSettings);
   }
 
   @override
   void dispose() {
+    TranslationSettings.instance.removeListener(_onTranslationSettings);
     _tr?.dispose();
     s.saveLastPage(widget.book.path, _page);
     s.removeListener(_onSettings);
@@ -859,17 +909,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
                           slots: _bubbleSlots(c.biggest),
                           transform: _zoom.value,
                           stable: _pageSettled,
+                          onRequestOnDemand: _requestOnDemandFromOverlay,
                         ),
                       ),
                     ),
                   if (_ui) _bottomPanel() else _miniStatus(),
-                  // 메뉴를 숨겨도 위쪽 띠(상태 표시줄 바로 아래)에 1줄 상태 배지만
-                  if (!_ui && _tr != null)
-                    Positioned(
-                      top: MediaQuery.paddingOf(context).top + 4,
-                      right: 8,
-                      child: _statusBadge(),
-                    ),
                 ]);
               }),
             ),
@@ -882,8 +926,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
   PreferredSizeWidget _appBar() => AppBar(
         backgroundColor: Colors.black54,
         foregroundColor: Colors.white,
-        // 제목 옆에 1줄 번역 상태 배지만 (긴 설명 · 토글은 시트로)
-        title: Row(children: [
+        // 가운데: 제목 + 1줄 번역 상태 배지 (상단바가 보일 때만, 긴 설명 · 토글은 시트로)
+        centerTitle: true,
+        title: Row(mainAxisSize: MainAxisSize.min, children: [
           Flexible(
             child: Text(widget.book.title,
                 maxLines: 1, overflow: TextOverflow.ellipsis),

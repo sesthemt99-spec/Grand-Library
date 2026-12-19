@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.23.0';
-const int appBuild = 62;
+const String appVersion = '1.23.1';
+const int appBuild = 63;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.23.1', '실시간 번역 연결 · 상단바 가운데 배지', [
+    '번역 폴더 없이 Gemini 실시간 번역만 켜도 뷰어에서 바로 쓸 수 있어요 (폴더 · 이름으로 알아보지 못한 책도) · 뷰어를 연 뒤 설정에서 켜도 다시 열 필요 없어요',
+    '번역이 없는 쪽은 그림 위 패널에 "실시간 번역 (1장)" 버튼이 바로 보여요 · 상단바 가운데에 번역 중… · 실시간 · 미확정 · 429 같은 1줄 배지 (메뉴를 숨기면 함께 숨어요)',
+    '실시간 번역이 막힌 이유(꺼짐 · Gemini 꺼짐 · 키 없음 · 모델 ID)와 쪽마다 확정 번역 여부를 진단 기록에 남겨요',
+  ]),
   PatchNote('1.23.0', '보기 설정에 번역 · API 묶음 · 1줄 상태 배지', [
     '이미지 뷰어의 보기 설정 시트 맨 아래(끝에 닿으면 반복 다음)에 번역 · API 묶음: 그림 위에 번역 보기 · 표시 방식 · 실시간 보조 번역 · Google Drive 연동 · Gemini 실시간 API — 만화 번역 시트 · 설정 화면과 서로 맞춰지고, API를 꺼도 폴더 · 키는 그대로 두고 호출만 멈춰요',
     '위쪽 띠에는 1줄 상태 배지만 (실시간 · 미확정, 429, HTTP 404, 동기화 오류) — 누르면 번역 시트나 설정 · 진단으로 가고, 보일 것이 없거나 번역 보기가 꺼져 있으면 숨겨요',

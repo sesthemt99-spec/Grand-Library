@@ -67,9 +67,21 @@ class TranslationSession extends ChangeNotifier {
     OnDemandTranslator? translator,
   }) {
     final s = settings ?? TranslationSettings.instance;
-    if (!s.isConfigured) return null;
-    final ref = s.refFor(bookPath, title);
-    if (ref == null) return null;
+    if (!s.wantsSession) {
+      mtLog('session', '세션 없음: 번역 폴더도 실시간 보조 번역도 꺼져 있어요');
+      return null;
+    }
+    // 번역 폴더의 화로 알아보고, 못 알아보면(또는 폴더가 없으면) 실시간 번역용 기기 전용 키로
+    final known = s.refFor(bookPath, title); // 직접 연결 · 경로 추정
+    final ref = known ?? (s.onDemand ? s.localRefFor(bookPath, title) : null);
+    if (ref == null) {
+      mtLog('session', '세션 없음: "$title"의 시리즈/화를 알아보지 못했어요 (번역 버튼에서 직접 연결)');
+      return null;
+    }
+    mtLog(
+        'session',
+        '세션: $ref · 원격=${s.isConfigured ? (s.remoteEnabled ? s.source.label : '꺼짐') : '없음'}'
+            ' · 실시간=${s.onDemandBlockReason() ?? '준비됨 (${s.geminiModel})'}');
     return TranslationSession(
         ref: ref, settings: s, translator: translator, cacheRoot: cacheRoot);
   }
@@ -116,6 +128,11 @@ class TranslationSession extends ChangeNotifier {
   Future<void> refresh() async {
     final sync = _sync;
     if (sync == null || syncing || _disposed) return;
+    if (sync.source is UnconfiguredSource) {
+      // 번역 폴더 없이 실시간 번역만: 원격 호출 · 오류 없이
+      _notify();
+      return;
+    }
     if (!settings.remoteEnabled) {
       // Drive 연동 꺼짐: 원격은 부르지 않고 저장된 번역만
       mtLog('session', 'Drive 연동 꺼짐 · 저장된 번역만 써요');
@@ -186,6 +203,8 @@ class TranslationSession extends ChangeNotifier {
       throw const OnDemandFailure(OnDemandErrorCode.storage, '번역 세션 준비 중');
     }
     final PageTranslation pt;
+    requesting.add(index);
+    _notify();
     try {
       pt = await od.request(
         ref: ref,
@@ -197,8 +216,10 @@ class TranslationSession extends ChangeNotifier {
       );
     } on OnDemandFailure catch (e) {
       lastOnDemandFailure = e;
-      _notify();
       rethrow;
+    } finally {
+      requesting.remove(index);
+      _notify();
     }
     lastOnDemandFailure = null;
     // 시트 · 그림 위 오버레이가 바로 다시 그려지게
@@ -207,11 +228,17 @@ class TranslationSession extends ChangeNotifier {
     return pt;
   }
 
+  /// 지금 실시간 번역을 보내는 중인 쪽 (0부터)
+  final Set<int> requesting = {};
+
   /// 마지막 실시간 번역 실패 (성공하면 지워요) — 상단 상태 배지용
   OnDemandFailure? lastOnDemandFailure;
 
   /// 상단 띠에 1줄로 보일 짧은 상태. 보일 것이 없거나 번역 보기가 꺼져 있으면 null
   TranslationStatus? statusFor(List<int> indexes, {DateTime? now}) {
+    if (requesting.isNotEmpty) {
+      return const TranslationStatus('번역 중…', TranslationStatusTarget.sheet);
+    }
     if (!settings.overlay) return null;
     final t = now ?? DateTime.now();
     final until = _od?.cooldownUntil;

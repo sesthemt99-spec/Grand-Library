@@ -112,6 +112,39 @@ class TranslationSettings extends ChangeNotifier {
   /// 책 경로 → 시리즈/화 (수동 연결)
   final Map<String, ChapterRef> links = {};
 
+  /// 실시간 번역을 바로 보낼 수 있는지 (켜짐 · Gemini · 키 · 모델)
+  bool get onDemandReady => onDemandBlockReason() == null;
+
+  /// 실시간 번역이 막힌 첫 번째 이유 (없으면 null) — 시트 · 진단 기록이 같은 문구를 써요
+  String? onDemandBlockReason() {
+    if (!onDemand) return '실시간 보조 번역이 꺼져 있어요';
+    if (engine != OnDemandEngine.gemini) {
+      return geminiApiKey.isNotEmpty
+          ? 'Gemini 실시간 API가 꺼져 있어요 (보기 설정 · 설정 > 만화 번역에서 켜기, 키는 그대로)'
+          : '번역 엔진이 준비되지 않았어요: 실시간 엔진을 Gemini로 정하고 API 키를 넣어 주세요 (설정 > 만화 번역)';
+    }
+    if (geminiApiKey.isEmpty) {
+      return '번역 엔진이 준비되지 않았어요: Gemini API 키가 비어 있어요 (설정 > 만화 번역)';
+    }
+    if (!isValidGeminiModel(geminiModel)) {
+      return '번역 엔진이 준비되지 않았어요: 모델 ID 형식이 올바르지 않아요';
+    }
+    return null;
+  }
+
+  /// 뷰어가 번역 세션을 만들지: 번역 폴더가 있거나, 실시간 보조 번역을 켰을 때
+  bool get wantsSession => isConfigured || onDemand;
+
+  /// 폴더 · 이름으로 화를 알아보지 못한 책도 실시간 번역은 되게: 책 경로로 정한 기기 전용 키
+  ChapterRef localRefFor(String bookPath, String title) {
+    var h = 0x811c9dc5;
+    for (final c in bookPath.codeUnits) {
+      h = ((h ^ c) * 0x01000193) & 0x7fffffff;
+    }
+    final name = title.trim().isEmpty ? '내 파일' : title.trim();
+    return ChapterRef('로컬 · $name', h % 1000000);
+  }
+
   bool get isConfigured => switch (source) {
         TranslationSourceKind.none => false,
         TranslationSourceKind.localFolder => localPath.isNotEmpty,
