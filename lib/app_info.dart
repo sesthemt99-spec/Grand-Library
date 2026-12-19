@@ -8,7 +8,7 @@ const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
 const String appVersion = '1.20.0';
-const int appBuild = 47;
+const int appBuild = 48;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -30,6 +30,7 @@ const List<PatchNote> patchNotes = [
     'MangaTranslate 폴더(로컬 동기화 폴더 · 공유 Drive 폴더)의 확정 번역과 시리즈 용어집을 읽어 와 뷰어 그림 위에 번역을 보여 줘요 — 원본과 Drive 파일은 읽기만 해요',
     '저장된 번역을 먼저 보여 주고 바뀐 파일만 새로 받아요 (수정 시각 · updated_at 비교, 받는 도중 끊겨도 예전 번역 유지) · 폰은 아래, 태블릿은 가운데, 넓은 화면(840dp 이상)은 오른쪽 패널',
     '확정 번역이 없는 쪽은 실시간 보조 번역을 1장씩 직접 요청할 수 있어요 (기본 꺼짐, "실시간 · 미확정" 표시, 기기에만 저장) · 이번 버전은 엔진 미설정 상태',
+    '핫픽스(48): 그림을 하나도 읽지 못한 폴더를 열면 회색 빈 화면만 보이던 문제를 고쳤어요 — 이제 이유와 ZIP · CBZ로 여는 방법을 안내해요',
   ]),
   PatchNote('1.19.1', '업데이트 무결성 · 이어받기 · 호출 제한 보강', [
     '받은 업데이트는 SHA-256 확인값이 있고 맞을 때만 설치 준비 — 확인값이 없거나 다르면 받은 파일을 바로 지워요',

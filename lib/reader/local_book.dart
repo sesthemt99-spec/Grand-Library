@@ -11,10 +11,19 @@ class LocalBook {
   final String title;
   final List<BookPage> pages;
 
-  LocalBook(this.path, this.title, this.pages);
+  /// 폴더에서 연 책인지 (빈 폴더 안내용)
+  final bool isFolder;
+
+  LocalBook(this.path, this.title, this.pages, {this.isFolder = false});
 
   static const _imageExt = {
-    '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif'
+    '.jpg',
+    '.jpeg',
+    '.png',
+    '.webp',
+    '.gif',
+    '.bmp',
+    '.avif'
   };
 
   static bool isImage(String name) =>
@@ -44,8 +53,9 @@ class LocalBook {
           .where((f) => isImage(f.path))
           .toList()
         ..sort((a, b) => naturalCompare(a.path, b.path));
-      return LocalBook(path, p.basename(path),
-          [for (final f in files) BookPage.file(f)]);
+      return LocalBook(
+          path, p.basename(path), [for (final f in files) BookPage.file(f)],
+          isFolder: true);
     }
 
     final ext = p.extension(path).toLowerCase();
