@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../assist/viewer_sheet.dart';
+
 import '../drive_remote_adapter.dart';
 import '../manga_sync_service.dart';
 import '../manga_translation.dart';
@@ -13,23 +15,23 @@ Future<void> showTranslationBottomSheet(
   required TranslationSession session,
   required List<VisiblePage> pages,
   required Future<Uint8List?> Function(int index) loadImage,
+  SheetBottomBar bottomBar = SheetBottomBar.none,
 }) {
   final w = MediaQuery.sizeOf(context).width;
   final layout = translationLayoutFor(w);
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    constraints: BoxConstraints(
-      maxWidth: switch (layout) {
-        TranslationLayout.phone => double.infinity,
-        TranslationLayout.tablet => 640,
-        TranslationLayout.wide => 720,
-      },
-      maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-    ),
+  // 보기 설정 시트와 같은 규칙: 높이 85%까지 · 시트 안 스크롤 · 하단 바 + 시스템 영역 비키기
+  return showViewerSheet<void>(
+    context,
+    maxWidth: switch (layout) {
+      TranslationLayout.phone => double.infinity,
+      TranslationLayout.tablet => 640,
+      TranslationLayout.wide => 720,
+    },
     builder: (_) => TranslationBottomSheet(
-        session: session, pages: pages, loadImage: loadImage),
+        session: session,
+        pages: pages,
+        loadImage: loadImage,
+        bottomBar: bottomBar),
   );
 }
 
@@ -37,11 +39,15 @@ class TranslationBottomSheet extends StatefulWidget {
   final TranslationSession session;
   final List<VisiblePage> pages;
   final Future<Uint8List?> Function(int index) loadImage;
+
+  /// 시트를 연 뷰어의 하단 컨트롤 바 (아래 여백 계산용)
+  final SheetBottomBar bottomBar;
   const TranslationBottomSheet({
     super.key,
     required this.session,
     required this.pages,
     required this.loadImage,
+    this.bottomBar = SheetBottomBar.none,
   });
 
   @override
@@ -96,7 +102,7 @@ class _TranslationBottomSheetState extends State<TranslationBottomSheet> {
       builder: (context, _) => ListView(
         key: const Key('mt-sheet'),
         shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        padding: viewerSheetListPadding(context, widget.bottomBar),
         children: [
           Row(children: [
             const Icon(Icons.translate),

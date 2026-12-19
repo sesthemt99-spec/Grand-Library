@@ -135,7 +135,8 @@ void main() {
     await t.pumpWidget(MaterialApp(home: ReaderScreen(book: book!)));
     // 세션 시작(캐시 → 동기화)은 실제 파일을 읽어요: 실제 시간과 화면 갱신을 번갈아
     for (var i = 0; i < 80; i++) {
-      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)));
       await t.pump();
     }
   }
@@ -165,6 +166,29 @@ void main() {
     // 원본 폴더에는 아무것도 생기지 않아요
     expect(Directory(rawDir).listSync().map((e) => p.basename(e.path)).toSet(),
         {'1.jpg', '2.jpg', '3.jpg'});
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('뷰어에서 연 만화 번역 시트: 실제 하단 바 높이 + 시스템 영역만큼 여백', (t) async {
+    t.view.physicalSize = const Size(412, 915);
+    t.view.devicePixelRatio = 1;
+    t.view.viewPadding = const FakeViewPadding(bottom: 48);
+    t.view.padding = const FakeViewPadding(bottom: 48);
+    addTearDown(t.view.reset);
+    await t.runAsync(() => ts.update((s) {
+          s.source = TranslationSourceKind.localFolder;
+          s.localPath = tmp.path;
+        }));
+    await open(t);
+    final panel = t.getSize(find
+        .ancestor(of: find.byType(Slider), matching: find.byType(Container))
+        .last);
+    expect(panel.height, greaterThan(48));
+    await t.tap(find.byKey(const Key('reader-translation')));
+    await t.pumpAndSettle();
+    final pad = t.widget<ListView>(find.byKey(const Key('mt-sheet'))).padding
+        as EdgeInsets;
+    expect(pad.bottom, closeTo(24 + (panel.height - 48) + 48, 0.01));
     await t.pumpWidget(const SizedBox());
   });
 }
