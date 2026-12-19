@@ -101,6 +101,15 @@ class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
                 ),
               ),
             ),
+            if (t.source != TranslationSourceKind.none)
+              SwitchListTile(
+                key: const Key('mt-settings-remote'),
+                secondary: const Icon(Icons.cloud_sync_outlined),
+                title: const Text('Google Drive 연동'),
+                subtitle: const Text('끄면 원격을 부르지 않고 저장된 번역만 써요 (폴더 · 키는 그대로)'),
+                value: t.remoteEnabled,
+                onChanged: (v) => t.update((s) => s.remoteEnabled = v),
+              ),
             if (t.source == TranslationSourceKind.localFolder)
               ListTile(
                 key: const Key('mt-local-folder'),

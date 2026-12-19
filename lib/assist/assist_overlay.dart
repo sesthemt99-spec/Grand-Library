@@ -65,13 +65,15 @@ class _KeepScreenOnState extends State<KeepScreenOn> {
 }
 
 /// 빠른 설정 시트: 뷰어 메뉴에서 열어 밝기 필터·자동 스크롤 속도를 바로 조절
+/// [footer]: 맨 아래(끝에 닿으면 반복 다음)에 덧붙이는 묶음.
 /// [bottomBarHeight]: 시트를 연 화면의 하단 컨트롤 바 높이 (시스템 하단 영역은 빼고).
 /// 바가 숨겨져 있으면 0 또는 [bottomBarVisible] false.
 Future<void> showQuickAssistSheet(BuildContext context,
     {bool showReaderOptions = false,
     bool showAutoTurn = false,
     double bottomBarHeight = 0,
-    bool bottomBarVisible = true}) {
+    bool bottomBarVisible = true,
+    Widget? footer}) {
   final s = ReaderSettings.instance;
   final bar =
       SheetBottomBar(height: bottomBarHeight, visible: bottomBarVisible);
@@ -187,6 +189,8 @@ Future<void> showQuickAssistSheet(BuildContext context,
               onChanged: (v) => s.update((s) => s.autoTurnLoop = v),
             ),
           ],
+          // 화면마다 덧붙이는 묶음 (이미지 뷰어: 번역 · API) — 같은 스크롤 · 아래 여백 안에
+          if (footer != null) footer,
         ],
       ),
     ),

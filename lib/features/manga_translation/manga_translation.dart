@@ -31,6 +31,8 @@ export 'ui/translation_bottom_sheet.dart';
 export 'ui/translation_overlay.dart';
 export 'ui/translation_link_dialog.dart';
 export 'ui/translation_settings_page.dart';
+export 'ui/translation_quick_section.dart';
+export 'ui/translation_status_badge.dart';
 
 class TranslationSession extends ChangeNotifier {
   final ChapterRef ref;
@@ -114,6 +116,12 @@ class TranslationSession extends ChangeNotifier {
   Future<void> refresh() async {
     final sync = _sync;
     if (sync == null || syncing || _disposed) return;
+    if (!settings.remoteEnabled) {
+      // Drive 연동 꺼짐: 원격은 부르지 않고 저장된 번역만
+      mtLog('session', 'Drive 연동 꺼짐 · 저장된 번역만 써요');
+      _notify();
+      return;
+    }
     syncing = true;
     _notify();
     try {
@@ -177,18 +185,70 @@ class TranslationSession extends ChangeNotifier {
       mtLog('session', '세션이 아직 준비 중이라 요청하지 못했어요', error: true);
       throw const OnDemandFailure(OnDemandErrorCode.storage, '번역 세션 준비 중');
     }
-    final pt = await od.request(
-      ref: ref,
-      page: index + 1,
-      loadImage: loadImage,
-      rawFile: fileName,
-      glossary: glossary,
-      force: force,
-    );
+    final PageTranslation pt;
+    try {
+      pt = await od.request(
+        ref: ref,
+        page: index + 1,
+        loadImage: loadImage,
+        rawFile: fileName,
+        glossary: glossary,
+        force: force,
+      );
+    } on OnDemandFailure catch (e) {
+      lastOnDemandFailure = e;
+      _notify();
+      rethrow;
+    }
+    lastOnDemandFailure = null;
     // 시트 · 그림 위 오버레이가 바로 다시 그려지게
     _onDemandPages[index + 1] = pt;
     _notify();
     return pt;
+  }
+
+  /// 마지막 실시간 번역 실패 (성공하면 지워요) — 상단 상태 배지용
+  OnDemandFailure? lastOnDemandFailure;
+
+  /// 상단 띠에 1줄로 보일 짧은 상태. 보일 것이 없거나 번역 보기가 꺼져 있으면 null
+  TranslationStatus? statusFor(List<int> indexes, {DateTime? now}) {
+    if (!settings.overlay) return null;
+    final t = now ?? DateTime.now();
+    final until = _od?.cooldownUntil;
+    if (until != null && t.isBefore(until)) {
+      return const TranslationStatus('429', TranslationStatusTarget.sheet,
+          error: true);
+    }
+    final f = lastOnDemandFailure;
+    if (f != null) {
+      final http = RegExp(r'HTTP \d{3}').firstMatch(f.detail)?.group(0);
+      final label = switch (f.code) {
+        OnDemandErrorCode.rateLimited => '429',
+        OnDemandErrorCode.engineRejected => http ?? '키 · 모델 확인',
+        OnDemandErrorCode.network => '네트워크',
+        OnDemandErrorCode.badResponse => '응답 오류',
+        OnDemandErrorCode.engineFailed => http ?? '번역 실패',
+        OnDemandErrorCode.disabled ||
+        OnDemandErrorCode.engineNotConfigured =>
+          null,
+        _ => '번역 실패',
+      };
+      if (label != null) {
+        return TranslationStatus(label, TranslationStatusTarget.sheet,
+            error: true);
+      }
+    }
+    if (settings.remoteEnabled && lastError != null) {
+      return const TranslationStatus('동기화 오류', TranslationStatusTarget.settings,
+          error: true);
+    }
+    for (final i in indexes) {
+      if (pageFor(i)?.isOnDemand == true) {
+        return const TranslationStatus(
+            '실시간 · 미확정', TranslationStatusTarget.sheet);
+      }
+    }
+    return null;
   }
 
   /// 이 쪽에 저장된 실시간 번역이 있는지 (다시 번역 버튼용)
@@ -203,4 +263,14 @@ class TranslationSession extends ChangeNotifier {
     _disposed = true;
     super.dispose();
   }
+}
+
+/// 상단 상태 배지를 눌렀을 때 갈 곳
+enum TranslationStatusTarget { sheet, settings }
+
+class TranslationStatus {
+  final String label;
+  final TranslationStatusTarget target;
+  final bool error;
+  const TranslationStatus(this.label, this.target, {this.error = false});
 }
