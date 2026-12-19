@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.20.0';
-const int appBuild = 48;
+const String appVersion = '1.20.1';
+const int appBuild = 49;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,10 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.20.1', 'fix(reader): 그림 0장 폴더를 열면 회색 빈 화면 — initState clamp 예외 (v1.20.1+49)', [
+    'PR #34: fix(reader): 그림 0장 폴더를 열면 회색 빈 화면 — initState clamp 예외 (v1.20.1+49)',
+    'fix(reader): 쪽 0개 책을 열면 회색 화면 — initState clamp(0, -1) 예외 (v1.20.0+48)',
+  ]),
   PatchNote('1.20.0', '만화 번역 동기화 · 실시간 보조 번역', [
     'MangaTranslate 폴더(로컬 동기화 폴더 · 공유 Drive 폴더)의 확정 번역과 시리즈 용어집을 읽어 와 뷰어 그림 위에 번역을 보여 줘요 — 원본과 Drive 파일은 읽기만 해요',
     '저장된 번역을 먼저 보여 주고 바뀐 파일만 새로 받아요 (수정 시각 · updated_at 비교, 받는 도중 끊겨도 예전 번역 유지) · 폰은 아래, 태블릿은 가운데, 넓은 화면(840dp 이상)은 오른쪽 패널',

@@ -1,7 +1,7 @@
 name: toonhub
 description: 여러 웹툰·만화 서비스를 한 곳에서 보는 크로스플랫폼 뷰어
 publish_to: 'none'
-version: 1.20.0+48
+version: 1.20.1+49
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
