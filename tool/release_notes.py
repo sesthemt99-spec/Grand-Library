@@ -30,6 +30,20 @@ def patch_note(version: str, src: str):
     return title, items
 
 
+TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)(?:-((?:rc|beta|alpha|pre)(?:\.?\d+)?))?$", re.I)
+
+
+def split_tag(tag: str):
+    """'v1.20.0-rc.1' → ('1.20.0', 'rc.1'), 'v1.20.0' → ('1.20.0', None). 형식이 아니면 None."""
+    m = TAG_RE.match(tag.strip())
+    return (m.group(1), m.group(2)) if m else None
+
+
+def is_prerelease_tag(tag: str) -> bool:
+    t = split_tag(tag)
+    return bool(t and t[1])
+
+
 def app_version(src: str) -> str:
     m = re.search(r"appVersion\s*=\s*'([^']+)'", src)
     return m.group(1) if m else ""
@@ -49,7 +63,8 @@ def commits_since(prev: str | None) -> list[str]:
 
 def build(tag: str, src: str, sha256: str = "", prev: str | None = None,
           commits: list[str] | None = None):
-    version = tag[1:] if tag.startswith("v") else tag
+    parts = split_tag(tag)
+    version = parts[0] if parts else (tag[1:] if tag.startswith("v") else tag)
     note = patch_note(version, src)
     if note:
         title_text, items = note
@@ -88,12 +103,21 @@ def main():
     ap.add_argument("--title-out")
     ap.add_argument("--notes-out")
     ap.add_argument("--check-version", action="store_true",
-                    help="태그 버전이 appVersion 과 다르면 실패")
+                    help="태그 버전(RC 꼬리표 제외)이 appVersion 과 다르면 실패")
+    ap.add_argument("--kind", action="store_true",
+                    help="'stable' 또는 'prerelease' 만 출력 (형식이 틀리면 실패)")
     a = ap.parse_args()
+    parts = split_tag(a.tag)
+    if a.kind:
+        if not parts:
+            sys.exit(f"태그 형식이 아니에요: {a.tag} (vX.Y.Z 또는 vX.Y.Z-rc.N)")
+        print("prerelease" if parts[1] else "stable")
+        return
     src = pathlib.Path(a.app_info).read_text(encoding="utf-8")
     if a.check_version:
-        v = a.tag[1:] if a.tag.startswith("v") else a.tag
-        if v != app_version(src):
+        if not parts:
+            sys.exit(f"태그 형식이 아니에요: {a.tag} (vX.Y.Z 또는 vX.Y.Z-rc.N)")
+        if parts[0] != app_version(src):
             sys.exit(f"태그 {a.tag} 와 앱 버전 {app_version(src)} 이 달라요 "
                      "(pubspec.yaml · lib/app_info.dart 버전을 올린 커밋에 태그를 붙이세요)")
     title, notes = build(a.tag, src, a.sha256, a.prev_tag or None)

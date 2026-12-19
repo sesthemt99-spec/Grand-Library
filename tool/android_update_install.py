@@ -13,19 +13,22 @@ import sys
 
 MARK = "Grand Library in-app update"
 
+# FileProvider authority = 패키지 이름 + 이 꼬리 (매니페스트 · MainActivity 가 반드시 같게)
+AUTHORITY_SUFFIX = ".update_files"
+
 PERM = '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>'
 
 PROVIDER = """        <!-- {mark}: 받은 APK를 패키지 설치 화면에 넘겨요 (앱 캐시 updates/ 만) -->
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="${{applicationId}}.update_files"
+            android:authorities="${{applicationId}}{suffix}"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_file_paths"/>
         </provider>
-""".format(mark=MARK)
+""".format(mark=MARK, suffix=AUTHORITY_SUFFIX)
 
 PATHS = """<?xml version="1.0" encoding="utf-8"?>
 <!-- Grand Library in-app update: 앱 캐시의 updates/ 폴더만 설치 화면에 공유 -->
@@ -79,7 +82,7 @@ class MainActivity : FlutterActivity() {{
                                 result.error("ARG", "path 없음", null)
                             }} else {{
                                 val uri = FileProvider.getUriForFile(
-                                    this, "$packageName.update_files", File(path)
+                                    this, "$packageName{suffix}", File(path)
                                 )
                                 startActivity(
                                     Intent(Intent.ACTION_VIEW)
@@ -136,7 +139,7 @@ def patch_activity(text: str) -> str:
         raise SystemExit("MainActivity package 를 찾지 못했어요")
     if not re.search(r"class\s+MainActivity\s*:\s*FlutterActivity\(\)\s*$", text, re.M):
         raise SystemExit("MainActivity 가 기본 모양이 아니에요 (직접 확인 필요)")
-    return ACTIVITY.format(pkg=m.group(1), mark=MARK)
+    return ACTIVITY.format(pkg=m.group(1), mark=MARK, suffix=AUTHORITY_SUFFIX)
 
 
 def patch_gradle(text: str, kts: bool) -> str:

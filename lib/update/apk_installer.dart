@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../app_info.dart';
 import 'update_cache.dart';
 import 'update_checker.dart';
+import 'update_state.dart';
 
 /// 받은 APK를 앱 캐시에 두고 Android 패키지 설치 화면을 열어요.
 /// (Android 쪽: tool/android_update_install.py 가 CI에서 MainActivity · FileProvider ·
@@ -54,16 +55,24 @@ class ApkInstaller {
   }
 }
 
-class DownloadCancelled implements Exception {}
-
-/// 다운로드 하나 (실제 바이트 스트림 진행률 · 취소).
-/// 받는 동안 .part 파일과 받은 .apk 는 [UpdateCache.hold]로 보호돼 정리되지 않아요.
-/// 받은 파일을 다 쓰면 [UpdateCache.release] 해 주세요.
+/// 다운로드 하나 — `.part` 이어받기(Range) · 크기 확인 · SHA-256 강제 확인.
+///
+/// - 같은 파일의 `.part` 가 남아 있으면 `Range: bytes=N-` 로 이어받아요
+///   - 206: 이어 붙임 · 200: 서버가 처음부터 보냄 → `.part` 비우고 새로
+///   - 416: 범위가 맞지 않음 → `.part` 버리고 한 번만 처음부터
+/// - 연결이 끊기면 `.part` 를 남겨 다음에 이어받아요 (취소하면 지워요)
+/// - 다 받으면 `.sha256` 으로 확인: 확인값이 없거나(`expected == null`) 다르면
+///   **받은 파일을 바로 지우고** [UpdateErrorCode.checksumMismatch] — 설치 준비로 가지 않아요
+/// 받는 동안 `.part` 와 받은 `.apk` 는 [UpdateCache.hold] 로 정리에서 보호돼요.
 class ApkDownload {
   final ReleaseAsset apk;
   final ReleaseAsset? sha256Asset;
   final String dir;
-  ApkDownload(this.apk, {this.sha256Asset, required this.dir});
+
+  /// 테스트용: 확인값을 받아 오는 방법 (기본은 `.sha256` 자산을 HTTP 로)
+  final Future<String?> Function()? expectedSha256;
+  ApkDownload(this.apk,
+      {this.sha256Asset, required this.dir, this.expectedSha256});
 
   bool _cancelled = false;
   HttpClient? _client;
@@ -75,85 +84,179 @@ class ApkDownload {
     _client?.close(force: true);
   }
 
-  /// 받은 파일. [onProgress]: 받을 때마다 (받은 바이트 / 전체 바이트)
-  Future<File> run(void Function(DownloadProgress p) onProgress) async {
-    // 예전에 받은 · 받다 만 업데이트 파일은 지워요 (사용 중인 파일은 빼고)
-    await UpdateCache.cleanup(cacheDir: dir);
-    final folder = Directory('$dir/${UpdateCache.folderName}')
-      ..createSync(recursive: true);
-    final safe = apk.name.replaceAll(RegExp(r'[^\w.\-]'), '_');
-    final part = File('${folder.path}/$safe.part');
-    final out = File('${folder.path}/$safe');
+  String get _safeName => apk.name.replaceAll(RegExp(r'[^\w.\-]'), '_');
+  File get partFile => File('$dir/${UpdateCache.folderName}/$_safeName.part');
+  File get outFile => File('$dir/${UpdateCache.folderName}/$_safeName');
+
+  /// 받기 + 크기 확인. 끝나면 확인 전 파일(.part)을 돌려줘요. [onProgress]: 받을 때마다.
+  /// 실패는 [UpdateFailure] 로 던져요.
+  Future<File> download(void Function(DownloadProgress p) onProgress) async {
+    final folder = Directory('$dir/${UpdateCache.folderName}');
+    try {
+      folder.createSync(recursive: true);
+    } on FileSystemException catch (e) {
+      throw UpdateFailure(UpdateErrorCode.storage, e.message);
+    }
+    final part = partFile;
+    // 다른 파일 · 오래된 파일은 정리 (이어받을 .part 는 남김)
+    UpdateCache.purgeExcept(dir, keepPart: part.path);
     UpdateCache.hold(part.path);
-    UpdateCache.hold(out.path);
-    var ok = false;
+    try {
+      return await _fetch(part, onProgress, allowRestart: true);
+    } on UpdateFailure catch (e) {
+      // 취소 · 크기 오류면 지우고, 연결 문제면 이어받게 남겨요
+      if (e.code == UpdateErrorCode.cancelled ||
+          e.code == UpdateErrorCode.sizeMismatch ||
+          e.code == UpdateErrorCode.storage) {
+        _deleteSilently(part);
+      }
+      rethrow;
+    } finally {
+      UpdateCache.release(part.path);
+    }
+  }
+
+  Future<File> _fetch(File part, void Function(DownloadProgress p) onProgress,
+      {required bool allowRestart}) async {
+    var have = part.existsSync() ? part.lengthSync() : 0;
+    if (apk.size > 0 && have > apk.size) {
+      _deleteSilently(part); // 기대보다 큰 조각은 다른 파일 → 버림
+      have = 0;
+    }
+    if (apk.size > 0 && have == apk.size) {
+      onProgress(DownloadProgress(have, apk.size, resumedFrom: have));
+      return part; // 이미 다 받음 (확인만)
+    }
     final client =
         _client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
       final req = await client.getUrl(Uri.parse(apk.url));
       req.headers.set(HttpHeaders.userAgentHeader, 'GrandLibrary/$appVersion');
-      final res = await req.close();
-      if (res.statusCode != 200) {
-        throw HttpException('HTTP ${res.statusCode}');
+      if (have > 0) req.headers.set(HttpHeaders.rangeHeader, 'bytes=$have-');
+      final res = await req.close().timeout(const Duration(seconds: 30));
+      if (res.statusCode == 416) {
+        await res.drain<void>();
+        _deleteSilently(part);
+        if (!allowRestart) {
+          throw const UpdateFailure(UpdateErrorCode.httpError, 'HTTP 416');
+        }
+        client.close(force: true);
+        return await _fetch(part, onProgress, allowRestart: false);
       }
-      final total = res.contentLength > 0 ? res.contentLength : apk.size;
-      final sink = part.openWrite();
-      var got = 0;
-      onProgress(DownloadProgress(0, total));
+      final append = res.statusCode == 206 && have > 0;
+      if (res.statusCode != 200 && res.statusCode != 206) {
+        await res.drain<void>();
+        throw UpdateFailure(
+            UpdateErrorCode.httpError, 'HTTP ${res.statusCode}');
+      }
+      if (!append) have = 0; // 200 이면 처음부터
+      final total = apk.size > 0
+          ? apk.size
+          : (res.contentLength > 0 ? res.contentLength + have : 0);
+      final sink =
+          part.openWrite(mode: append ? FileMode.append : FileMode.write);
+      var got = have;
+      onProgress(DownloadProgress(got, total, resumedFrom: have));
       try {
         await for (final chunk in res.timeout(const Duration(seconds: 30))) {
-          if (_cancelled) throw DownloadCancelled();
+          if (_cancelled) throw const UpdateFailure(UpdateErrorCode.cancelled);
           sink.add(chunk);
           got += chunk.length;
-          onProgress(DownloadProgress(got, total));
+          onProgress(DownloadProgress(got, total, resumedFrom: have));
         }
       } finally {
-        await sink.close();
-      }
-      if (_cancelled) throw DownloadCancelled();
-      if (apk.size > 0 && got != apk.size) {
-        throw const FileSystemException('파일 크기가 맞지 않아요');
-      }
-      final want = await _expectedSha256(client);
-      if (want != null) {
-        final have = (await sha256.bind(part.openRead()).first).toString();
-        if (have != want) {
-          throw const FileSystemException('파일 확인값(SHA-256)이 맞지 않아요');
-        }
-      }
-      final done = part.renameSync(out.path);
-      ok = true;
-      return done;
-    } catch (e) {
-      if (part.existsSync()) {
         try {
-          part.deleteSync();
+          await sink.close();
         } catch (_) {}
       }
-      if (_cancelled) throw DownloadCancelled();
+      if (_cancelled) throw const UpdateFailure(UpdateErrorCode.cancelled);
+      if (apk.size > 0 && got != apk.size) {
+        throw UpdateFailure(UpdateErrorCode.sizeMismatch, '$got / ${apk.size}');
+      }
+      return part;
+    } on UpdateFailure {
       rethrow;
+    } on TimeoutException {
+      if (_cancelled) throw const UpdateFailure(UpdateErrorCode.cancelled);
+      throw const UpdateFailure(UpdateErrorCode.timeout);
+    } on FileSystemException catch (e) {
+      throw UpdateFailure(UpdateErrorCode.storage, e.message);
+    } on IOException catch (e) {
+      if (_cancelled) throw const UpdateFailure(UpdateErrorCode.cancelled);
+      throw UpdateFailure(UpdateErrorCode.network, '$e');
     } finally {
       client.close(force: true);
       _client = null;
-      UpdateCache.release(part.path);
-      // 실패 · 취소면 받은 파일 자리도 풀어요 (성공한 파일은 쓰는 쪽이 release)
-      if (!ok) UpdateCache.release(out.path, delete: true);
     }
   }
 
-  /// `<apk>.sha256` 파일의 첫 토큰 (없거나 못 읽으면 확인 생략)
-  Future<String?> _expectedSha256(HttpClient client) async {
+  /// SHA-256 강제 확인. 맞으면 `.apk` 로 이름을 바꿔 돌려주고(보호 상태),
+  /// 확인값이 없거나 다르면 파일을 지우고 [UpdateErrorCode.checksumMismatch].
+  Future<File> verify(File part) async {
+    UpdateCache.hold(part.path);
+    try {
+      final expected = await (expectedSha256 ?? _fetchExpectedSha256)();
+      String? actual;
+      try {
+        actual = (await sha256.bind(part.openRead()).first).toString();
+      } catch (_) {
+        actual = null;
+      }
+      if (expected == null || actual == null || actual != expected) {
+        _deleteSilently(part);
+        _deleteSilently(outFile);
+        throw UpdateFailure(
+            UpdateErrorCode.checksumMismatch,
+            expected == null
+                ? '.sha256 없음'
+                : actual == null
+                    ? '읽기 실패'
+                    : '불일치');
+      }
+      final out = outFile;
+      UpdateCache.hold(out.path);
+      try {
+        if (out.existsSync()) out.deleteSync();
+        return part.renameSync(out.path);
+      } on FileSystemException catch (e) {
+        UpdateCache.release(out.path, delete: true);
+        throw UpdateFailure(UpdateErrorCode.storage, e.message);
+      }
+    } finally {
+      UpdateCache.release(part.path);
+    }
+  }
+
+  /// `<apk>.sha256` 의 첫 토큰 (64자리 16진수). 없거나 못 읽으면 null.
+  Future<String?> _fetchExpectedSha256() async {
     final a = sha256Asset;
     if (a == null) return null;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
     try {
       final req = await client.getUrl(Uri.parse(a.url));
       final res = await req.close().timeout(const Duration(seconds: 15));
       if (res.statusCode != 200) return null;
       final text = await res.transform(utf8.decoder).join();
-      final hex = text.trim().split(RegExp(r'\s+')).first.toLowerCase();
-      return RegExp(r'^[0-9a-f]{64}$').hasMatch(hex) ? hex : null;
+      return parseSha256File(text);
     } catch (_) {
       return null;
+    } finally {
+      client.close(force: true);
     }
   }
+
+  static void _deleteSilently(File f) {
+    try {
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {}
+  }
+}
+
+/// `sha256sum` 출력("<hex>  <파일>")에서 확인값. 형식이 아니면 null.
+String? parseSha256File(String text) {
+  final t = text.trim();
+  if (t.isEmpty) return null;
+  final hex = t.split(RegExp(r'\s+')).first.toLowerCase();
+  return RegExp(r'^[0-9a-f]{64}$').hasMatch(hex) ? hex : null;
 }
