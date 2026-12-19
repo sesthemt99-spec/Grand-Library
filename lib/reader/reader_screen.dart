@@ -1164,8 +1164,9 @@ class EmptyBookNotice extends StatelessWidget {
           if (isFolder) ...[
             const SizedBox(height: 8),
             Text(
-              '안드로이드는 다른 앱(Drive · 내 파일 등)이 저장한 그림을 이 앱이 폴더째 읽지 못하게 '
-              '막을 수 있어요. 폴더를 ZIP · CBZ로 묶어 "ZIP · CBZ 파일 열기"로 열어 주세요.',
+              '다른 앱(Drive · 내 파일 등)이 저장한 그림은 사진 접근 권한이 있어야 읽혀요. '
+              '앱 정보 > 권한 > "사진 및 동영상"(Android 12 이하는 "파일 및 미디어")을 허용하거나, '
+              '폴더를 ZIP · CBZ로 묶어 "ZIP · CBZ 파일 열기"로 열어 주세요.',
               style: t.bodyMedium,
               textAlign: TextAlign.center,
             ),

@@ -11,7 +11,9 @@ import '../screens/random_pick_dialog.dart';
 import '../screens/split_view.dart';
 import 'library_store.dart';
 import 'local_book.dart';
+import 'media_permission_dialog.dart';
 import 'reader_screen.dart';
+import 'storage_access.dart';
 import 'reader_settings.dart';
 import 'series.dart';
 import 'tag_editor.dart';
@@ -54,7 +56,9 @@ class LibraryPage extends StatefulWidget {
     final detail = SplitDetailScope.maybeOf(context)?.navigatorKey.currentState;
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final book = await LocalBook.open(path);
+      final book = await _openWithAccess(context, path,
+          reopen: (ctx) => openPath(ctx, path));
+      if (book == null) return;
       ReaderSettings.instance.addRecentBook(path);
       LibraryStore.instance.touch(path, pageCount: book.pages.length);
       final route =
@@ -68,6 +72,59 @@ class LibraryPage extends StatefulWidget {
     }
   }
 
+  /// 폴더면 사진 읽기 권한을 확인 · 요청한 뒤 책을 열어요.
+  /// 권한이 없어 그림을 하나도 못 읽었으면 안내 창(권한 허용 · 설정 열기 · ZIP · CBZ)을 띄우고 null.
+  /// 권한이 있는데도 0장이면 정말 빈 폴더라 그대로 돌려줘요 (뷰어의 빈 폴더 안내).
+  static Future<LocalBook?> _openWithAccess(BuildContext context, String path,
+      {required Future<void> Function(BuildContext) reopen}) async {
+    final sa = StorageAccess.instance;
+    final isDir = await FileSystemEntity.isDirectory(path);
+    var access = isDir ? await sa.ensure(path) : MediaAccess.notNeeded;
+    final book = await LocalBook.open(path);
+    if (!context.mounted) return null;
+    if (book.pages.isNotEmpty) {
+      if (access == MediaAccess.limited) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text('"선택한 사진만" 허용이라 일부 그림만 보일 수 있어요.'),
+          action:
+              SnackBarAction(label: '설정', onPressed: () => sa.openSettings()),
+        ));
+      }
+      return book;
+    }
+    if (!isDir ||
+        access == MediaAccess.notNeeded ||
+        access == MediaAccess.granted) {
+      return book; // 정말 비어 있는 폴더 · 압축 파일
+    }
+    while (context.mounted) {
+      final choice = await showMediaPermissionDialog(context, access);
+      if (!context.mounted) return null;
+      switch (choice) {
+        case MediaPermissionChoice.retry:
+          access = await sa.request(path);
+          if (!context.mounted) return null;
+          if (access.canRead)
+            return _openWithAccess(context, path, reopen: reopen);
+          continue; // 또 거부 → 안내 다시 (다시 묻지 않음이면 '설정 열기'로 바뀜)
+        case MediaPermissionChoice.settings:
+          // 설정에서 돌아오면 다시 확인해서, 허용됐으면 그대로 열어요
+          callOnNextResume(() async {
+            final now = await sa.status(path);
+            if (now.canRead && context.mounted) await reopen(context);
+          });
+          await sa.openSettings();
+          return null;
+        case MediaPermissionChoice.openZip:
+          await pickFile(context);
+          return null;
+        case MediaPermissionChoice.close:
+          return null;
+      }
+    }
+    return null;
+  }
+
   /// 지금 화면(뷰어)을 [path] 책으로 바꿔 열기 (시리즈 앞/뒤 권)
   static Future<void> replacePath(BuildContext context, String path) async {
     if (NovelBook.isNovelPath(path)) {
@@ -76,7 +133,9 @@ class LibraryPage extends StatefulWidget {
     final nav = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final book = await LocalBook.open(path);
+      final book = await _openWithAccess(context, path,
+          reopen: (ctx) => replacePath(ctx, path));
+      if (book == null) return;
       ReaderSettings.instance.addRecentBook(path);
       LibraryStore.instance.touch(path, pageCount: book.pages.length);
       await nav.pushReplacement(
