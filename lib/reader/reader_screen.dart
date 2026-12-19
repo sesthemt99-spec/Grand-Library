@@ -818,8 +818,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
           IconButton(
             tooltip: '보기 설정',
             icon: const Icon(Icons.tune),
-            onPressed: () =>
-                showQuickAssistSheet(context, showReaderOptions: true),
+            onPressed: () => showQuickAssistSheet(context,
+                showReaderOptions: true,
+                bottomBarVisible: _ui,
+                bottomBarHeight: _bottomBarHeight()),
           ),
         ],
       );
@@ -876,6 +878,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
       color: Colors.white70, fontSize: 12, shadows: [Shadow(blurRadius: 4)]);
 
   // ---------- 화면을 보였을 때: 상태 칩 + 이동 막대 ----------
+  /// 하단 컨트롤 바 높이 (그 안의 시스템 하단 영역은 빼고). 안 보이면 0
+  final _bottomPanelKey = GlobalKey();
+  double _bottomBarHeight() {
+    if (!_ui) return 0;
+    final h = _bottomPanelKey.currentContext?.size?.height ?? 0;
+    return (h - MediaQuery.viewPaddingOf(context).bottom)
+        .clamp(0, double.infinity)
+        .toDouble();
+  }
+
   Widget _bottomPanel() {
     final atStart = _page == 0, atEnd = _page == _count - 1;
     // 오→왼 모드에서는 왼쪽 버튼이 '다음'
@@ -890,6 +902,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       right: 0,
       bottom: 0,
       child: Container(
+        key: _bottomPanelKey,
         color: Colors.black.withValues(alpha: 0.65),
         child: SafeArea(
           top: false,

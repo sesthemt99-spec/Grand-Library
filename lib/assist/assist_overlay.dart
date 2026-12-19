@@ -62,17 +62,48 @@ class _KeepScreenOnState extends State<KeepScreenOn> {
 }
 
 /// 빠른 설정 시트: 뷰어 메뉴에서 열어 밝기 필터·자동 스크롤 속도를 바로 조절
+/// 보기 설정 시트의 아래 여백(시트 기본 24 빼고):
+/// 시스템 하단 영역(제스처 · 내비게이션 바) + 뷰어 하단 컨트롤 바가 보일 때 그 높이.
+/// 바가 숨겨져 있으면 시스템 하단 영역만 남겨 빈 공간이 생기지 않게 해요.
+double sheetBottomInset({
+  required double viewPaddingBottom,
+  required double bottomBarHeight,
+  required bool bottomBarVisible,
+}) =>
+    viewPaddingBottom +
+    (bottomBarVisible && bottomBarHeight > 0 ? bottomBarHeight : 0);
+
+/// [bottomBarHeight]: 시트를 연 화면의 하단 컨트롤 바 높이 (시스템 하단 영역은 빼고).
+/// 바가 숨겨져 있으면 0 또는 [bottomBarVisible] false.
 Future<void> showQuickAssistSheet(BuildContext context,
-    {bool showReaderOptions = false, bool showAutoTurn = false}) {
+    {bool showReaderOptions = false,
+    bool showAutoTurn = false,
+    double bottomBarHeight = 0,
+    bool bottomBarVisible = true}) {
   final s = ReaderSettings.instance;
   return showModalBottomSheet(
     context: context,
     showDragHandle: true,
+    // 낮은 화면(가로 폰 · 접힌 폴더블)에서도 시트 안이 스크롤돼 맨 아래까지 닿게,
+    // 높이는 화면의 85%까지 (내용이 적으면 그만큼만)
+    isScrollControlled: true,
+    constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.85, maxWidth: 640),
     builder: (_) => ListenableBuilder(
       listenable: s,
       builder: (context, __) => ListView(
+        key: const Key('quick-assist-list'),
         shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        padding: EdgeInsets.fromLTRB(
+            16,
+            0,
+            16,
+            24 +
+                sheetBottomInset(
+                  viewPaddingBottom: MediaQuery.viewPaddingOf(context).bottom,
+                  bottomBarHeight: bottomBarHeight,
+                  bottomBarVisible: bottomBarVisible,
+                )),
         children: [
           Text('어둡게 ${(s.nightFilter * 100).round()}%'),
           Slider(
