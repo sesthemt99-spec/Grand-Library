@@ -56,7 +56,6 @@ class TranslationBottomSheet extends StatefulWidget {
 
 class _TranslationBottomSheetState extends State<TranslationBottomSheet> {
   final Set<int> _busy = {};
-  final Map<int, String> _errors = {};
   bool _showSource = true;
 
   TranslationSession get s => widget.session;
@@ -78,17 +77,55 @@ class _TranslationBottomSheetState extends State<TranslationBottomSheet> {
         g;
   }
 
-  Future<void> _ask(VisiblePage v) async {
+  /// 쪽마다 마지막 결과 (성공 · 실패 · 막힘) — 버튼 바로 아래에 보여요
+  final Map<int, ({String text, bool error})> _status = {};
+
+  /// 지금 요청을 막는 이유 (없으면 null)
+  String? _blockedReason() => !s.onDemandEnabled
+      ? '실시간 보조 번역이 꺼져 있어요'
+      : !s.engineConfigured
+          ? '번역 엔진이 준비되지 않았어요 (${s.engineLabel}) · 설정 > 만화 번역 > 실시간 엔진에서 Gemini와 API 키를 넣어 주세요'
+          : null;
+
+  void _show(int index, String text, {required bool error}) {
+    if (!mounted) return;
+    setState(() => _status[index] = (text: text, error: error));
+    // 시트를 닫은 뒤에도 남게 스낵바로도
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _ask(VisiblePage v, {bool force = false}) async {
+    mtLog('sheet', '${v.index + 1}쪽 실시간 번역 버튼${force ? ' (다시 번역)' : ''}');
+    final reason = _blockedReason();
+    if (reason != null) {
+      mtLog('sheet', '막힘: $reason', error: true);
+      _show(v.index, reason, error: true);
+      return;
+    }
     setState(() {
       _busy.add(v.index);
-      _errors.remove(v.index);
+      _status.remove(v.index);
     });
     try {
-      await s.requestOnDemand(v.index,
+      final pt = await s.requestOnDemand(v.index,
           loadImage: () => widget.loadImage(v.index),
-          fileName: v.fileName ?? '');
+          fileName: v.fileName ?? '',
+          force: force);
+      final boxes = pt.lines.where((l) => l.box != null).length;
+      _show(
+          v.index,
+          pt.lines.isEmpty
+              ? '${v.index + 1}쪽: 글자를 찾지 못했어요'
+              : '${v.index + 1}쪽: ${pt.lines.length}줄 받았어요 (말풍선 위치 $boxes개) · 기기에 저장',
+          error: false);
     } on OnDemandFailure catch (e) {
-      _errors[v.index] = e.userMessage(DateTime.now());
+      _show(v.index, e.userMessage(DateTime.now()), error: true);
+    } catch (e) {
+      // 어떤 예외도 삼키지 않아요
+      mtLog('sheet', '예상 못 한 오류: $e', error: true);
+      _show(v.index, '번역하지 못했어요: $e', error: true);
     } finally {
       if (mounted) setState(() => _busy.remove(v.index));
     }
@@ -166,41 +203,72 @@ class _TranslationBottomSheetState extends State<TranslationBottomSheet> {
           child: Text('${v.index + 1}쪽: 확정 번역이 없어요',
               style: theme.textTheme.bodyMedium),
         ),
-      if (pt == null && s.canAskOnDemand(v.index, fileName: v.fileName))
-        _onDemandControl(v),
+      // 확정 번역이 없는 쪽만 (실시간 결과가 있으면 '다시 번역'도)
+      if (s.canAskOnDemand(v.index, fileName: v.fileName)) _onDemandControl(v),
       const SizedBox(height: 12),
     ];
   }
 
   Widget _onDemandControl(VisiblePage v) {
-    final err = _errors[v.index];
-    final String? reason = !s.onDemandEnabled
-        ? '실시간 보조 번역이 꺼져 있어요 (설정 > 읽기 · 뷰어 > 만화 번역)'
-        : !s.engineConfigured
-            ? '번역 엔진: ${s.engineLabel}'
-            : null;
+    final st = _status[v.index];
+    final busy = _busy.contains(v.index);
+    final reason = _blockedReason();
+    final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        FilledButton.tonalIcon(
-          key: Key('mt-ondemand-${v.index}'),
-          onPressed:
-              reason != null || _busy.contains(v.index) ? null : () => _ask(v),
-          icon: _busy.contains(v.index)
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.bolt),
-          label: Text('${v.index + 1}쪽 실시간 번역 (1장)'),
-        ),
-        if (reason != null)
+        if (!s.onDemandEnabled)
+          SwitchListTile(
+            key: const Key('mt-sheet-ondemand-toggle'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('실시간 보조 번역 켜기'),
+            subtitle: const Text('누른 쪽 1장만 번역 엔진으로 보내요'),
+            value: false,
+            onChanged: (v) => s.settings.update((x) => x.onDemand = v),
+          ),
+        Wrap(spacing: 8, children: [
+          // 막혀 있어도 누를 수 있어요: 누르면 이유를 바로 알려 줘요 (무반응 방지)
+          FilledButton.tonalIcon(
+            key: Key('mt-ondemand-${v.index}'),
+            onPressed: busy ? null : () => _ask(v),
+            icon: busy
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.bolt),
+            label: Text(
+                busy ? '${v.index + 1}쪽 번역 중…' : '${v.index + 1}쪽 실시간 번역 (1장)'),
+          ),
+          if (s.hasOnDemand(v.index) && !busy)
+            TextButton.icon(
+              key: Key('mt-ondemand-again-${v.index}'),
+              onPressed: () => _ask(v, force: true),
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('다시 번역'),
+            ),
+        ]),
+        if (reason != null && st == null)
           Text(reason,
               key: Key('mt-ondemand-reason-${v.index}'),
-              style: Theme.of(context).textTheme.bodySmall),
-        if (err != null)
-          Text(err,
-              style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              style: theme.textTheme.bodySmall),
+        if (st != null)
+          Container(
+            key: Key('mt-ondemand-status-${v.index}'),
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: st.error
+                  ? theme.colorScheme.errorContainer
+                  : theme.colorScheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(st.text,
+                style: TextStyle(
+                    color: st.error
+                        ? theme.colorScheme.onErrorContainer
+                        : theme.colorScheme.onSecondaryContainer)),
+          ),
       ],
     );
   }

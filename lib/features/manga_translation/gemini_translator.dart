@@ -15,6 +15,7 @@ import 'dart:typed_data';
 
 import 'models.dart';
 import 'ondemand_translator.dart';
+import 'translation_log.dart';
 
 /// 무료 등급에서 쓰기 좋은 Flash · Flash-Lite 계열 (직접 입력도 돼요)
 const List<String> geminiModelSuggestions = [
@@ -53,18 +54,21 @@ Future<GeminiHttpResponse> defaultGeminiPost(
     headers.forEach(req.headers.set);
     req.add(utf8.encode(body));
     final res = await req.close().timeout(const Duration(seconds: 90));
-    final text = await res.transform(utf8.decoder).join();
+    final text = await res
+        .transform(utf8.decoder)
+        .join()
+        .timeout(const Duration(seconds: 90));
     final h = <String, String>{};
     res.headers.forEach((k, v) => h[k.toLowerCase()] = v.join(','));
     return GeminiHttpResponse(res.statusCode, text, h);
   } on TimeoutException {
-    throw const OnDemandFailure(OnDemandErrorCode.engineFailed, '시간 초과');
+    throw const OnDemandFailure(OnDemandErrorCode.network, '시간 초과');
   } on SocketException catch (e) {
-    throw OnDemandFailure(OnDemandErrorCode.engineFailed, e.message);
+    throw OnDemandFailure(OnDemandErrorCode.network, e.message);
   } on HandshakeException catch (e) {
-    throw OnDemandFailure(OnDemandErrorCode.engineFailed, e.message);
+    throw OnDemandFailure(OnDemandErrorCode.network, e.message);
   } on HttpException catch (e) {
-    throw OnDemandFailure(OnDemandErrorCode.engineFailed, e.message);
+    throw OnDemandFailure(OnDemandErrorCode.network, e.message);
   } finally {
     client.close(force: true);
   }
@@ -106,7 +110,7 @@ const Map<String, Object> geminiResponseSchema = {
           },
           'kind': {
             'type': 'STRING',
-            'enum': ['speech', 'thought', 'narration', 'sfx', 'sign'],
+            'description': 'speech · thought · narration · sfx · sign 중 하나',
           },
           'box_2d': {
             'type': 'ARRAY',
@@ -152,18 +156,18 @@ PageTranslation parseGeminiResponse(String body, {required int page}) {
     data = jsonDecode(body);
   } on FormatException {
     throw const OnDemandFailure(
-        OnDemandErrorCode.engineFailed, '응답이 JSON이 아니에요');
+        OnDemandErrorCode.badResponse, '응답이 JSON이 아니에요');
   }
   if (data is! Map) {
-    throw const OnDemandFailure(OnDemandErrorCode.engineFailed, '응답 형식');
+    throw const OnDemandFailure(OnDemandErrorCode.badResponse, '응답 형식');
   }
   final block = (data['promptFeedback'] as Map?)?['blockReason'];
   if (block != null) {
-    throw OnDemandFailure(OnDemandErrorCode.engineFailed, '차단됨: $block');
+    throw OnDemandFailure(OnDemandErrorCode.badResponse, '차단됨: $block');
   }
   final cands = data['candidates'];
   if (cands is! List || cands.isEmpty) {
-    throw const OnDemandFailure(OnDemandErrorCode.engineFailed, '응답 후보가 없어요');
+    throw const OnDemandFailure(OnDemandErrorCode.badResponse, '응답 후보가 없어요');
   }
   final cand = (cands.first as Map).cast<String, dynamic>();
   final parts = (cand['content'] as Map?)?['parts'] as List? ?? const [];
@@ -174,7 +178,7 @@ PageTranslation parseGeminiResponse(String body, {required int page}) {
   ].join();
   if (text.trim().isEmpty) {
     final reason = cand['finishReason'] ?? '빈 응답';
-    throw OnDemandFailure(OnDemandErrorCode.engineFailed, '$reason');
+    throw OnDemandFailure(OnDemandErrorCode.badResponse, '$reason');
   }
   return parseGeminiLines(text, page: page);
 }
@@ -189,11 +193,11 @@ PageTranslation parseGeminiLines(String text, {required int page}) {
     j = jsonDecode(t);
   } on FormatException {
     throw const OnDemandFailure(
-        OnDemandErrorCode.engineFailed, '번역 JSON을 읽지 못했어요');
+        OnDemandErrorCode.badResponse, '번역 JSON을 읽지 못했어요');
   }
   final raw = j is List ? j : (j is Map ? j['lines'] : null);
   if (raw is! List) {
-    throw const OnDemandFailure(OnDemandErrorCode.engineFailed, 'lines가 없어요');
+    throw const OnDemandFailure(OnDemandErrorCode.badResponse, 'lines가 없어요');
   }
   final lines = <TranslationLine>[];
   var n = 0;
@@ -303,6 +307,8 @@ class GeminiTranslator implements OnDemandTranslator {
     }
     final uri =
         base.resolve('models/${Uri.encodeComponent(model)}:generateContent');
+    mtLog('gemini',
+        'POST models/$model:generateContent · ${r.page}쪽 · $mime ${r.image.length}바이트');
     final res = await post(
       uri,
       {
@@ -311,9 +317,19 @@ class GeminiTranslator implements OnDemandTranslator {
       },
       jsonEncode(requestBody(r, mime)),
     );
+    mtLog('gemini', 'HTTP ${res.status} · 응답 ${res.body.length}자',
+        error: res.status != 200);
     switch (res.status) {
       case 200:
-        final pt = parseGeminiResponse(res.body, page: r.page);
+        final PageTranslation pt;
+        try {
+          pt = parseGeminiResponse(res.body, page: r.page);
+        } on OnDemandFailure catch (e) {
+          mtLog('gemini', '응답 해석 실패: ${e.detail}', error: true);
+          rethrow;
+        }
+        mtLog('gemini',
+            '항목 ${pt.lines.length}개 (위치 ${pt.lines.where((l) => l.box != null).length}개)');
         return PageTranslation(
           page: r.page,
           rawFile: r.rawFile,

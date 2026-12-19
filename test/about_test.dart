@@ -128,8 +128,18 @@ void main() {
       expect(find.text(older.items.first), findsOneWidget);
       // 모든 버전 제목이 목록에 있음
       for (final n in patchNotes) {
-        await t.scrollUntilVisible(find.text('v${n.version} · ${n.title}'), 200,
-            scrollable: find.byType(Scrollable).first);
+        // 카드 키로 찾고(미리 그려 둔 카드 포함) 화면 안으로 — 패치노트가 늘면
+        // 지연 배치 보정으로 위치가 크게 튀어 200씩 내리다 작은 카드를 건너뛸 수 있어요
+        final card = find.byKey(Key('patch-${n.version}'), skipOffstage: false);
+        await t.scrollUntilVisible(card, 200,
+            scrollable: find.byType(Scrollable).first, maxScrolls: 300);
+        await t.ensureVisible(card);
+        await t.pump();
+        expect(
+            find.descendant(
+                of: find.byKey(Key('patch-${n.version}')),
+                matching: find.text('v${n.version} · ${n.title}')),
+            findsOneWidget);
       }
       expect(t.takeException(), isNull);
     });

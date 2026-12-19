@@ -13,9 +13,11 @@ import 'drive_remote_adapter.dart';
 import 'manga_sync_service.dart';
 import 'models.dart';
 import 'ondemand_translator.dart';
+import 'translation_log.dart';
 import 'translation_settings.dart';
 
 export 'models.dart';
+export 'translation_log.dart';
 export 'ondemand_translator.dart'
     show
         OnDemandFailure,
@@ -168,21 +170,29 @@ class TranslationSession extends ChangeNotifier {
   /// 수동 1장 요청
   Future<PageTranslation> requestOnDemand(int index,
       {required Future<Uint8List?> Function() loadImage,
-      String fileName = ''}) async {
+      String fileName = '',
+      bool force = false}) async {
     final od = _od;
-    if (od == null)
-      throw const OnDemandFailure(OnDemandErrorCode.storage, '준비 중');
+    if (od == null) {
+      mtLog('session', '세션이 아직 준비 중이라 요청하지 못했어요', error: true);
+      throw const OnDemandFailure(OnDemandErrorCode.storage, '번역 세션 준비 중');
+    }
     final pt = await od.request(
       ref: ref,
       page: index + 1,
       loadImage: loadImage,
       rawFile: fileName,
       glossary: glossary,
+      force: force,
     );
+    // 시트 · 그림 위 오버레이가 바로 다시 그려지게
     _onDemandPages[index + 1] = pt;
     _notify();
     return pt;
   }
+
+  /// 이 쪽에 저장된 실시간 번역이 있는지 (다시 번역 버튼용)
+  bool hasOnDemand(int index) => _onDemandPages.containsKey(index + 1);
 
   void _notify() {
     if (!_disposed) notifyListeners();

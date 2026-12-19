@@ -14,6 +14,7 @@ import 'drive_remote_adapter.dart';
 import 'gemini_translator.dart';
 import 'models.dart';
 import 'ondemand_translator.dart';
+import 'translation_log.dart';
 
 enum TranslationSourceKind {
   none('끔'),
@@ -80,14 +81,26 @@ class TranslationSettings extends ChangeNotifier {
 
   /// 지금 설정의 실시간 엔진 (설정이 같으면 같은 객체)
   OnDemandTranslator buildTranslator() {
-    final k = '${engine.name}|$geminiApiKey|$geminiModel';
+    final k =
+        '${engine.name}|$geminiApiKey|$geminiModel|${identityHashCode(debugGeminiPost)}';
     if (_translator != null && _translatorKey == k) return _translator!;
     _translatorKey = k;
     return _translator = switch (engine) {
-      OnDemandEngine.gemini when geminiApiKey.isNotEmpty =>
-        GeminiTranslator(apiKey: geminiApiKey, model: geminiModel),
+      OnDemandEngine.gemini when geminiApiKey.isNotEmpty => GeminiTranslator(
+          apiKey: geminiApiKey, model: geminiModel, post: debugGeminiPost),
       _ => const UnconfiguredTranslator(),
     };
+  }
+
+  /// 테스트에서 Gemini HTTP를 바꿔 끼우기 (null이면 실제 HTTP)
+  @visibleForTesting
+  static GeminiPost? debugGeminiPost;
+
+  /// Gemini를 고르고 키가 있으면 실시간 보조 번역도 켜요 (따로 켜는 걸 잊어 버튼이 막히지 않게)
+  void enableOnDemandIfReady() {
+    if (engine == OnDemandEngine.gemini && geminiApiKey.isNotEmpty) {
+      onDemand = true;
+    }
   }
 
   /// 책 경로 → 시리즈/화 (수동 연결)
@@ -136,6 +149,8 @@ class TranslationSettings extends ChangeNotifier {
     change(this);
     geminiApiKey = cleanApiKey(geminiApiKey);
     geminiModel = geminiModel.trim();
+    mtLog('settings',
+        '저장 · 엔진=${engine.name} · 키=${geminiApiKey.isEmpty ? '없음' : '${geminiApiKey.length}자'} · 모델=$geminiModel · 실시간=${onDemand ? '켬' : '끔'}');
     notifyListeners();
     final sp = _p ??= await SharedPreferences.getInstance();
     await sp.setString('${ns}source', source.name);
@@ -179,6 +194,7 @@ class TranslationSettings extends ChangeNotifier {
     overlayMode = TranslationOverlayMode.bubbles;
     _translator = null;
     _translatorKey = null;
+    debugGeminiPost = null;
     links.clear();
     _p = null;
   }
