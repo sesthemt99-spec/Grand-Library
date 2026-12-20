@@ -201,23 +201,22 @@ MangaTranslate/<시리즈>/<N화>/out/chapter_N_kr.json  확정 번역본
 
 ### 자동 릴리스 — `[release]` PR 병합
 
-`main`에 PR을 병합할 때 **PR 제목이나 병합 커밋 메시지**에 `[release]`(대소문자 무관)가 있으면, Build APK 워크플로가 다음 순서로 진행해요.
+평소에는 자동 릴리스가 꺼져 있어요. `main`에 병합(푸시)된 커밋의 **병합 PR 제목**에 `[release]`(대소문자 무관)가 있을 때만 Build APK 워크플로가 다음 순서로 진행해요.
 
-1. **다음 버전 정하기:** pubspec 버전과 최신 `v*` 태그 중 높은 쪽에서 **패치 버전 +1**을 하고, 빌드 번호도 +1을 해요.
-   - PR에서 이미 올려 둔, 아직 태그가 없는 버전이면 그 버전을 그대로 써요.
-2. **커밋 · 태그:** `pubspec.yaml`과 `lib/app_info.dart`(버전·패치노트)를 고친 `chore(release): vX.Y.Z` 커밋과 `vX.Y.Z` 태그를 `main`에 함께 푸시해요.
-   - 패치노트는 PR에 그 버전 노트가 있으면 그대로 쓰고, 없으면 PR 제목과 커밋으로 만들어요.
-3. **빌드 · 발행:** 같은 실행 안에서 그 태그를 **고정 서명 키**로 빌드해 Artifacts와 **GitHub Release**에 올려요.
-   - Release에는 `grand-library-vX.Y.Z.apk`와 `.sha256`이 붙고, 본문에 변경 요약과 서명 지문이 들어가요.
+1. **태그:** 버전을 올리지 않고 `pubspec.yaml` 버전 그대로 `vX.Y.Z` 태그를 병합 커밋에 붙여요. 그래서 PR 안에서 pubspec · `lib/app_info.dart` · `CHANGELOG.md`를 먼저 새 버전으로 맞춰 두세요.
+   - 같은 태그가 이미 있으면 새로 만들지 않고 건너뛰어요(실패 아님). 빌드 · 검증은 그대로 해요.
+2. **빌드 · 발행:** 같은 실행 안에서 그 태그를 **고정 서명 키**로 빌드해 Artifacts와 **GitHub Release**에 올려요.
+   - Release에는 `grand-library-vX.Y.Z.apk`와 `.sha256`이 붙어요.
+   - 본문에는 `CHANGELOG.md`의 같은 버전 절(통합 변경), 앱 패치노트(변경 요약), 지난 태그 이후 커밋, 서명 지문이 들어가요.
 
-- **릴리스하지 않을 때:** 문서만 바꾸는 등 릴리스할 필요가 없으면 `[release]`를 빼고 병합해요. 그러면 일반 빌드만 돌아요.
+- **릴리스하지 않을 때:** 제목에 `[release]`를 넣지 않고 병합해요. 그러면 APK 빌드 · 검증만 하고 태그 · Release는 건너뛰어요.
 - **RC · 프리릴리스:** `vX.Y.Z-rc.N`·`-beta.N` 태그는 **프리릴리스**로 올리고 `releases/latest`에는 넣지 않아요. 그래서 앱 안 업데이트는 정식 버전만 안내해요(앱도 RC 태그는 무시해요). 이때 앱 버전은 태그의 `X.Y.Z`와 같아야 해요.
 - **자산 검증:** APK마다 `.sha256`을 만들고, 0바이트·누락·형식·해시 불일치가 있으면 올리지 않아요. 올린 뒤에도 Release 자산 짝, 프리릴리스 표시, `releases/latest`, 올라간 `.sha256` 내용을 다시 확인해요. 빌드한 APK에 설치 권한과 FileProvider(`com.toonhub.toonhub.update_files`)가 있는지도 확인해요.
 - **수동 릴리스:**
   - `vX.Y.Z` 태그를 직접 푸시하거나, Actions > Build APK > **Run workflow**에서 `bump_patch`(자동 +1) 또는 `release`(지금 버전)를 켜요.
   - 이때 태그 버전은 앱 버전과 같아야 해요.
-- **무한 루프 방지:** 자동 커밋과 태그는 `GITHUB_TOKEN`으로 푸시하는데, GitHub 규칙상 이 푸시는 워크플로를 다시 실행시키지 않아요. 그래서 빌드는 같은 실행이 이어서 해요. 병합이 연달아 와도 하나씩 처리해요.
-- **브랜치 보호:** `main`에 보호 규칙이 있다면 `github-actions[bot]`의 푸시를 허용해 주세요.
+- **무한 루프 방지:** 자동 태그(와 `bump_patch`의 버전 커밋)는 `GITHUB_TOKEN`으로 푸시하는데, GitHub 규칙상 이 푸시는 워크플로를 다시 실행시키지 않아요. 그래서 빌드는 같은 실행이 이어서 해요. 병합이 연달아 와도 하나씩 처리해요.
+- **권한:** 워크플로는 `contents: write`(태그 · Release)와 `pull-requests: read`(병합 PR 제목)만 써요. `main`이나 태그에 보호 규칙이 있다면 `github-actions[bot]`의 푸시를 허용해 주세요.
 
 ### 고정 서명 키 (GitHub Secrets)
 
@@ -281,7 +280,7 @@ lib/
 test/                  단위 · 위젯 테스트
 tool/                  CI 도구(서명 · 인앱 업데이트 설정 · 사진 권한 매니페스트, 자동 버전, Release 노트), 아이콘 생성, 개발용 점검 스크립트
 branding/              런처 아이콘 (CI가 android 리소스로 복사)
-.github/workflows/     Build APK: 빌드 · 서명 · Artifacts · [release] 자동 태그 · GitHub Release
+.github/workflows/     Build APK: 빌드 · 서명 · Artifacts · 병합 PR 제목 [release] 자동 태그 · GitHub Release
 ```
 
 ## 참고

@@ -17,7 +17,7 @@
 | 그 밖의 태그 | **MUST** 릴리스 단계에서 실패시킴 (`v1.20`, `1.2.3`, `v1.2.3-foo`) | Grand-Library: `release_notes.py --kind` |
 | 태그 ↔ 앱 버전 | **MUST** 태그의 `X.Y.Z`가 `pubspec.yaml`의 `version` 이름과 같아야 해요(RC 꼬리표 제외) | 다르면 Release에 올리지 않음 |
 | 빌드 번호 (`+N`, versionCode) | **MUST** 릴리스마다 늘어나야 해요 | 덮어쓰기 설치 조건 |
-| 자동 버전 올림 | **SHOULD** `main` 병합 PR 제목이나 병합 커밋에 `[release]`(대소문자 무시)가 있으면 패치 +1. 이때 **MUST** 프리릴리스 태그는 계산에서 빼요 | PR에서 이미 올린 미태그 버전은 그대로 사용 |
+| 자동 릴리스 | **MUST** `main` 푸시 커밋의 병합 PR 제목에 `[release]`(대소문자 무시)가 있을 때만 pubspec 버전 그대로 `vX.Y.Z` 태그 · Release. 같은 태그가 있으면 **MUST** 건너뜀(실패 아님) | 수동 `bump_patch`는 패치 +1 (프리릴리스 태그는 계산에서 빼요) |
 | RC 내기 | **SHOULD** 앱 버전을 `X.Y.Z`로 올린 커밋에 `vX.Y.Z-rc.N` 태그를 직접 푸시 | 자동 버전 올림은 정식만 만들어요 |
 
 ## 2. Release 자산 · 플래그
