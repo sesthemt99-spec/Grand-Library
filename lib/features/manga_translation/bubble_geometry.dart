@@ -92,40 +92,141 @@ class BubbleFit {
   final double fontSize;
   final int maxLines;
 
-  /// 최소 크기로도 다 안 들어가면 true → 작은 아이콘 칩 + 탭하면 팝업
+  /// 최소 크기로도 의미 있게 못 넣으면 true → 작은 아이콘 칩 + 탭하면 팝업
   final bool fallback;
-  const BubbleFit(this.fontSize, this.maxLines, {this.fallback = false});
+
+  /// 다 안 들어가 끝을 …로 줄였어요 (절반 이상은 보일 때만)
+  final bool ellipsis;
+
+  /// 좁고 긴 세로 말풍선: 글자를 한 자씩 세로로 쌓아요
+  final bool vertical;
+
+  /// 칩 안쪽 여백 (상자 크기에 맞춰 1.5~4)
+  final double padding;
+
+  /// 실제로 그릴 글자 (세로쓰기면 줄바꿈으로 쌓은 글자)
+  final String text;
+
+  /// 줄 간격 배수
+  final double lineHeight;
+
+  const BubbleFit(this.fontSize, this.maxLines,
+      {this.fallback = false,
+      this.ellipsis = false,
+      this.vertical = false,
+      this.padding = 3,
+      this.text = '',
+      this.lineHeight = bubbleLineHeight});
+
   @override
-  String toString() => 'BubbleFit($fontSize, $maxLines, fallback: $fallback)';
+  String toString() =>
+      'BubbleFit($fontSize, $maxLines, fallback: $fallback, ellipsis: $ellipsis, vertical: $vertical, padding: $padding)';
+}
+
+/// 말풍선 칩 줄 간격 (빽빽하지 않게, 너무 벌어지지 않게)
+const double bubbleLineHeight = 1.12;
+
+/// 상자 크기에 맞춘 안쪽 여백: 짧은 변의 8%, 1.5~4
+double bubblePadding(Size box) =>
+    (math.min(box.width, box.height) * 0.08).clamp(1.5, 4.0).toDouble();
+
+/// 모서리 라운드: 짧은 변의 30%, 3~8 (작은 칩이 동그랗게 뭉개지지 않게)
+double bubbleRadius(Size box) =>
+    (math.min(box.width, box.height) * 0.3).clamp(3.0, 8.0).toDouble();
+
+TextPainter _painter(String text, double f, int lines, TextScaler scaler,
+        {bool ellipsis = false}) =>
+    TextPainter(
+      text: TextSpan(
+          text: text, style: TextStyle(fontSize: f, height: bubbleLineHeight)),
+      textDirection: TextDirection.ltr,
+      textAlign: TextAlign.center,
+      maxLines: lines,
+      ellipsis: ellipsis ? '…' : null,
+      textScaler: scaler,
+    );
+
+bool _fits(
+    String text, double f, int lines, double w, double h, TextScaler scaler) {
+  final tp = _painter(text, f, lines, scaler)..layout(maxWidth: w);
+  // width는 maxWidth로 잘려 보고되니, 쪼갤 수 없는 가장 긴 덩어리(minIntrinsicWidth)로 넘침을 봐요
+  final ok = !tp.didExceedMaxLines &&
+      tp.height <= h + 0.5 &&
+      tp.minIntrinsicWidth <= w + 0.5;
+  tp.dispose();
+  return ok;
 }
 
 /// 상자 안에 들어가는 가장 큰 글자 크기를 찾아요 (줄 바꿈 · 줄 수 포함).
-/// 좁은 상자 · 세로쓰기(가로보다 훨씬 높은) · 효과음도 같은 규칙: 못 넣으면 [BubbleFit.fallback].
+/// 1. 좁고 긴 상자(높이 ≥ 폭 × 1.8, 세로 말풍선): 한 자씩 세로로 쌓기
+/// 2. 가로쓰기: [maxFont]부터 0.5씩 줄여 [minFont]까지 (짧은 대사 "…" · "!?" · "쾅"은 7까지)
+/// 3. 최소 크기에서 절반 이상 보이면 끝을 …로 줄임
+/// 4. 그래도 안 되면 [BubbleFit.fallback] (아이콘 칩 → 팝업)
 BubbleFit fitBubbleText(
   String text,
   Size box, {
   double maxFont = 16,
   double minFont = 9,
-  double padding = 3,
   TextScaler textScaler = TextScaler.noScaling,
 }) {
-  final w = box.width - padding * 2, h = box.height - padding * 2;
-  if (text.trim().isEmpty || w < minFont || h < minFont) {
-    return BubbleFit(minFont, 1, fallback: true);
+  final t = text.trim();
+  final pad = bubblePadding(box);
+  final w = box.width - pad * 2, h = box.height - pad * 2;
+  final chars = t.replaceAll(RegExp(r'\s+'), '').runes.length;
+  final short = chars > 0 && chars <= 4;
+  final minF = short ? math.min(7.0, minFont) : minFont;
+  BubbleFit fb() => BubbleFit(minF, 1, fallback: true, padding: pad, text: t);
+  if (t.isEmpty || w < minF * 0.9 || h < minF * bubbleLineHeight * 0.9) {
+    return fb();
   }
-  for (var f = maxFont; f >= minFont - 0.01; f -= 1) {
-    final lineH = f * 1.2;
-    final lines = math.max(1, (h / lineH).floor());
-    final tp = TextPainter(
-      text: TextSpan(text: text, style: TextStyle(fontSize: f, height: 1.2)),
-      textDirection: TextDirection.ltr,
-      maxLines: lines,
-      textScaler: textScaler,
-    )..layout(maxWidth: w);
-    final ok =
-        !tp.didExceedMaxLines && tp.height <= h + 0.5 && tp.width <= w + 0.5;
-    tp.dispose();
-    if (ok) return BubbleFit(f, lines);
+  // 1. 좁고 긴 세로 말풍선이면 먼저 한 자씩 세로로 쌓기 (띄어쓰기는 빼고)
+  if (h >= w * 1.8 && chars > 1) {
+    final stacked = [
+      for (final r in t.replaceAll(RegExp(r'\s+'), '').runes)
+        String.fromCharCode(r)
+    ].join('\n');
+    for (var f = math.min(maxFont, w); f >= minF - 0.01; f -= 0.5) {
+      if (_fits(stacked, f, chars, w, h, textScaler)) {
+        return BubbleFit(f, chars, vertical: true, padding: pad, text: stacked);
+      }
+    }
   }
-  return BubbleFit(minFont, 1, fallback: true);
+  // 2. 가로쓰기
+  for (var f = maxFont; f >= minF - 0.01; f -= 0.5) {
+    final lines = math.max(1, (h / (f * bubbleLineHeight)).floor());
+    if (_fits(t, f, lines, w, h, textScaler)) {
+      return BubbleFit(f, lines, padding: pad, text: t);
+    }
+  }
+  // 3. 최소 크기에서 끝을 …로: 절반 이상의 글자가 보일 때만 (아니면 뜻이 끊겨요)
+  final lines = math.max(1, (h / (minF * bubbleLineHeight)).floor());
+  var lo = 0, hi = t.length;
+  while (lo < hi) {
+    final mid = (lo + hi + 1) ~/ 2;
+    if (_fits('${t.substring(0, mid)}…', minF, lines, w, h, textScaler)) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (lo >= (t.length / 2).ceil() && lo > 0) {
+    return BubbleFit(minF, lines, ellipsis: true, padding: pad, text: t);
+  }
+  return fb();
+}
+
+/// 칩이 화면 가장자리에 조금(크기의 25% 이하) 걸치면 안쪽으로 밀어 잘리지 않게.
+/// 그보다 많이 벗어나면(확대 · 이동으로 화면 밖) 위치를 그대로 둬요.
+Rect nudgeIntoView(Rect r, Rect view) {
+  double shift(double lo, double hi, double vLo, double vHi, double size) {
+    if (size > vHi - vLo) return 0;
+    if (lo < vLo && vLo - lo <= size * 0.25) return vLo - lo;
+    if (hi > vHi && hi - vHi <= size * 0.25) return vHi - hi;
+    return 0;
+  }
+
+  return r.translate(
+    shift(r.left, r.right, view.left, view.right, r.width),
+    shift(r.top, r.bottom, view.top, view.bottom, r.height),
+  );
 }

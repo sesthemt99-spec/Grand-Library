@@ -100,9 +100,13 @@ void main() {
       expect(small.fallback, isFalse);
       expect(small.fontSize, lessThan(16));
       expect(small.maxLines, greaterThan(1));
-      // 세로쓰기처럼 아주 좁고 긴 상자
+      // 세로쓰기처럼 아주 좁고 긴 상자 → 한 자씩 세로로 (v1.23.2)
       final vertical = fitBubbleText('세로로 쓴 긴 효과음 대사입니다', const Size(14, 200));
-      expect(vertical.fallback, isTrue);
+      expect(vertical.fallback, isFalse);
+      expect(vertical.vertical, isTrue);
+      // 너무 작으면 폴백
+      expect(fitBubbleText('아주 긴 대사가 들어갈 수 없는 상자', const Size(12, 12)).fallback,
+          isTrue);
       expect(fitBubbleText('', const Size(100, 100)).fallback, isTrue);
     });
   });
