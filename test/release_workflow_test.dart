@@ -61,6 +61,19 @@ void main() {
     expect(n['notes'], contains('abc123'));
   });
 
+  test('CHANGELOG.md 에 현재 버전 절이 있으면 Release 본문에 통합 변경으로 들어가요', () {
+    final cl = File('CHANGELOG.md').readAsStringSync();
+    expect(cl, contains('## [$appVersion]'));
+    final n = notes('v$appVersion')['notes']!;
+    expect(n, contains('### 통합 변경'));
+    for (final pr in ['#41', '#42', '#43', '#44']) {
+      expect(n, contains(pr));
+    }
+    expect(n, contains('실기기'));
+    // 다른 버전 절은 섞이지 않아요
+    expect(n.indexOf('### 통합 변경'), lessThan(n.indexOf('### 설치')));
+  });
+
   test('태그 버전이 앱 버전과 다르면 실패', () {
     final r = Process.runSync(
         'python3', ['tool/release_notes.py', 'v0.0.1', '--check-version']);

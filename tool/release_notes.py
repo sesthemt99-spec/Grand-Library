@@ -2,7 +2,7 @@
 """GitHub Release 제목 · 본문 만들기.
 
 lib/app_info.dart 의 patchNotes 에서 해당 버전의 패치노트(제목 · 항목)를 읽어
-변경 요약으로 쓰고, 지난 태그 이후 커밋 목록 · 서명 지문 · 설치 안내를 붙여요.
+변경 요약으로 쓰고, CHANGELOG.md 에 같은 버전 절(## [X.Y.Z] …)이 있으면 통합 변경으로 덧붙이고, 지난 태그 이후 커밋 목록 · 서명 지문 · 설치 안내를 붙여요.
 
 사용: release_notes.py <tag> [--title-out FILE] [--notes-out FILE] [--sha256 HEX] [--prev-tag TAG]
 """
@@ -28,6 +28,17 @@ def patch_note(version: str, src: str):
     end = src.find("])", m.end())
     items = [unescape(x) for x in re.findall(STR, src[m.end():end])]
     return title, items
+
+
+def changelog_section(version: str, text: str):
+    """CHANGELOG.md 의 '## [X.Y.Z] 제목' 절 → (제목, 본문) 또는 None"""
+    m = re.search(r"^## \[" + re.escape(version) + r"\][ \t]*(.*)$", text, re.M)
+    if not m:
+        return None
+    nxt = re.search(r"^## ", text[m.end():], re.M)
+    body = text[m.end(): m.end() + nxt.start()] if nxt else text[m.end():]
+    head = m.group(1).strip().lstrip("—-· ").strip()
+    return head, body.strip("\n")
 
 
 TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)(?:-((?:rc|beta|alpha|pre)(?:\.?\d+)?))?$", re.I)
@@ -62,7 +73,7 @@ def commits_since(prev: str | None) -> list[str]:
 
 
 def build(tag: str, src: str, sha256: str = "", prev: str | None = None,
-          commits: list[str] | None = None):
+          commits: list[str] | None = None, changelog: str = ""):
     parts = split_tag(tag)
     version = parts[0] if parts else (tag[1:] if tag.startswith("v") else tag)
     note = patch_note(version, src)
@@ -77,6 +88,10 @@ def build(tag: str, src: str, sha256: str = "", prev: str | None = None,
         lines += [f"### 변경 요약 — {title_text}", ""]
         lines += [f"- {i}" for i in items]
         lines.append("")
+    section = changelog_section(version, changelog) if changelog else None
+    if section:
+        head, body = section
+        lines += [f"### 통합 변경{f' — {head}' if head else ''}", "", body, ""]
     if commits is None:
         commits = commits_since(prev)
     if commits:
@@ -98,6 +113,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("tag")
     ap.add_argument("--app-info", default="lib/app_info.dart")
+    ap.add_argument("--changelog", default="CHANGELOG.md")
     ap.add_argument("--sha256", default="")
     ap.add_argument("--prev-tag", default="")
     ap.add_argument("--title-out")
@@ -120,7 +136,10 @@ def main():
         if parts[0] != app_version(src):
             sys.exit(f"태그 {a.tag} 와 앱 버전 {app_version(src)} 이 달라요 "
                      "(pubspec.yaml · lib/app_info.dart 버전을 올린 커밋에 태그를 붙이세요)")
-    title, notes = build(a.tag, src, a.sha256, a.prev_tag or None)
+    cl = pathlib.Path(a.changelog)
+    changelog = cl.read_text(encoding="utf-8") if cl.is_file() else ""
+    title, notes = build(a.tag, src, a.sha256, a.prev_tag or None,
+                         changelog=changelog)
     if a.title_out:
         pathlib.Path(a.title_out).write_text(title, encoding="utf-8")
     if a.notes_out:
