@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.23.3';
-const int appBuild = 65;
+const String appVersion = '1.23.4';
+const int appBuild = 66;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,9 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.23.4', '자동 릴리스 워크플로 점검', [
+    '[release] 키워드 기반 자동 태그 · Release 워크플로 점검 (앱 기능 변경 없음)',
+  ]),
   PatchNote('1.23.3', '번역 칩 비침 · 끝글자 밀림 줄이기', [
     '칩 배경을 더 불투명하게 (대사 92% · 효과음 80%) — 원문 글자가 비치지 않게, 칩 크기는 그대로 글자만큼',
     '어절 중간에서 줄이 갈리지 않게 ("일환으 / 로" → "일환으로") · 마지막 줄에 한두 글자만 남지 않게 고르게 나눠요 · 넘치면 말없이 잘리지 않고 …',
