@@ -4,7 +4,8 @@
 CI가 매번 flutter create 로 만드는 android/ 폴더에 적용 (여러 번 실행해도 한 번만).
 - AndroidManifest: REQUEST_INSTALL_PACKAGES 권한 + 받은 APK를 설치 화면에 넘길 FileProvider
 - res/xml/update_file_paths.xml: 앱 캐시의 updates/ 폴더만 공유
-- MainActivity: 'grandlibrary/update' 채널 (cacheDir · canInstall · openInstallSettings · install)
+- AndroidManifest: ACCESS_NETWORK_STATE (소설 번역 'Wi-Fi에서만' 확인)
+- MainActivity: 'grandlibrary/update' 채널 (cacheDir · canInstall · openInstallSettings · install · isUnmetered)
 - app/build.gradle(.kts): androidx.core (FileProvider)
 """
 import pathlib
@@ -17,6 +18,7 @@ MARK = "Grand Library in-app update"
 AUTHORITY_SUFFIX = ".update_files"
 
 PERM = '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>'
+NET_PERM = '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>'
 
 PROVIDER = """        <!-- {mark}: 받은 APK를 패키지 설치 화면에 넘겨요 (앱 캐시 updates/ 만) -->
         <provider
@@ -40,7 +42,10 @@ PATHS = """<?xml version="1.0" encoding="utf-8"?>
 ACTIVITY = """package {pkg}
 
 // {mark}: 'grandlibrary/update' 채널
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -95,6 +100,19 @@ class MainActivity : FlutterActivity() {{
                                 result.success(true)
                             }}
                         }}
+                        // 소설 번역 'Wi-Fi에서만': Wi-Fi · 유선 · 무제한 요금 연결인지
+                        "isUnmetered" -> {{
+                            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                            val n = cm.activeNetwork
+                            val caps = if (n == null) null else cm.getNetworkCapabilities(n)
+                            result.success(
+                                caps != null && (
+                                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                                    )
+                            )
+                        }}
                         else -> result.notImplemented()
                     }}
                 }} catch (e: Exception) {{
@@ -125,6 +143,8 @@ def patch_manifest(text: str) -> str:
         return text
     if "REQUEST_INSTALL_PACKAGES" not in text:
         text = re.sub(r"(<manifest[^>]*>)", r"\1\n" + PERM, text, count=1)
+    if "ACCESS_NETWORK_STATE" not in text:
+        text = re.sub(r"(<manifest[^>]*>)", r"\1\n" + NET_PERM, text, count=1)
     i = text.rfind("</application>")
     if i < 0:
         raise SystemExit("</application> 을 찾지 못했어요")

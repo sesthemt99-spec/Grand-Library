@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -6,7 +7,17 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:flutter/foundation.dart' show listEquals, Uint8List;
+import 'package:file_picker/file_picker.dart';
+
 import '../assist/assist_overlay.dart';
+import '../features/manga_translation/translation_settings.dart';
+import '../features/novel_translation/novel_translation_export.dart';
+import '../features/novel_translation/novel_translation_queue.dart';
+import '../features/novel_translation/novel_translation_settings.dart';
+import '../features/novel_translation/ui/novel_translation_badge.dart';
+import '../features/novel_translation/ui/novel_translation_section.dart';
+import '../reader/library_store.dart';
 import '../reader/page_turn.dart';
 import '../reader/reader_settings.dart';
 import '../reader/screen_profile.dart';
@@ -49,6 +60,9 @@ class NovelReaderScreen extends StatefulWidget {
   /// 읽는 화가 바뀌거나 위치가 저장될 때 (진도 기록용)
   final void Function(NovelBook book, NovelPosition pos)? onProgress;
 
+  /// 소설 번역 큐 (테스트에서 바꿔 끼워요, 없으면 리더가 만들어요)
+  final NovelTranslationQueue? translationQueue;
+
   const NovelReaderScreen({
     super.key,
     required this.book,
@@ -57,6 +71,7 @@ class NovelReaderScreen extends StatefulWidget {
     this.isBookmarked,
     this.onToggleBookmark,
     this.onProgress,
+    this.translationQueue,
   });
 
   @override
@@ -67,6 +82,11 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
     with WidgetsBindingObserver {
   final ns = NovelSettings.instance;
   final rs = ReaderSettings.instance;
+  final nts = NovelTranslationSettings.instance;
+
+  /// 소설 번역 큐 (원본은 그대로, 화면에서만 번역으로 바꿔 보여요)
+  late final NovelTranslationQueue nt =
+      widget.translationQueue ?? NovelTranslationQueue();
 
   late NovelBook book = widget.book;
   int chapter = 0;
@@ -81,6 +101,12 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
   PageTurner? _turner;
   List<List<PageSegment>> _pages = const [];
   String _pagesKey = '';
+
+  /// [_pages]를 나눌 때 쓴 문단의 원문 번호 (번역 · 병기 표시용)
+  List<int> _pagesSrc = const [];
+  int _pagesSrcOf(int para) =>
+      para >= 0 && para < _pagesSrc.length ? _pagesSrc[para] : -1;
+  String _pagesLayoutKey = '';
   int page = 0;
 
   /// 화를 바꾼 뒤 이동할 위치 (0~1, 1 = 끝)
@@ -143,7 +169,12 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
     _pendingOffset = pos.offset;
     ns.addListener(_onSettings);
     rs.addListener(_onSettings);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _report());
+    nts.addListener(_onTranslationSettings);
+    nt.addListener(_onTranslation);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _report();
+      _pruneTranslationCache();
+    });
   }
 
   @override
@@ -152,6 +183,10 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
     _savePosition();
     ns.removeListener(_onSettings);
     rs.removeListener(_onSettings);
+    nts.removeListener(_onTranslationSettings);
+    nt.removeListener(_onTranslation);
+    if (widget.translationQueue == null) nt.dispose();
+    _visTimer?.cancel();
     _scroll.dispose();
     _pager?.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -203,10 +238,252 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
   }
 
   void _report() {
+    _scheduleVisible();
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(milliseconds: 400), () {
       if (mounted) _savePosition();
     });
+  }
+
+  // ---------- 번역 ----------
+  String _ntOpened = '';
+
+  void _onTranslation() {
+    if (mounted) setState(() {});
+  }
+
+  void _onTranslationSettings() {
+    if (!mounted) return;
+    nt.settingsChanged();
+    setState(() {});
+  }
+
+  /// 지금 화를 번역 큐에 열기 (켜져 있을 때, 화 · 청크 크기가 바뀌면 다시)
+  void _ensureTranslationOpen() {
+    if (!nts.enabled) return;
+    final key = '${book.path}|$chapter|${nts.maxChunkChars}';
+    if (key == _ntOpened) return;
+    _ntOpened = key;
+    final path = book.path, ch = chapter, c = _ch;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await nt.open(path, ch, c.title, c.paragraphs,
+          visible: visibleParagraphs());
+      if (mounted) _scheduleVisible();
+    });
+  }
+
+  /// 오래된 번역 캐시 자동 정리 (지금 책 · 북마크 · 즐겨찾기 책은 보호)
+  Future<void> _pruneTranslationCache() async {
+    try {
+      final keep = <String>{book.path};
+      for (final b in LibraryStore.instance.query(favoritesOnly: true)) {
+        keep.add(b.path);
+      }
+      await nt.cache.prune(
+          maxAge: Duration(days: nts.cacheMaxDays),
+          maxBytes: nts.cacheMaxMb * 1024 * 1024,
+          protectedBooks: keep);
+    } catch (_) {}
+  }
+
+  /// 화면에 그릴 문단 (번역 · 원문 · 병기)과 그 원문 문단 번호
+  List<String> _dispParas = const [];
+  List<int> _dispSrc = const [];
+  int _dispSig = 0;
+  String _dispKey = '';
+
+  bool get _translationShown =>
+      nts.enabled &&
+      nts.display != NovelTranslateDisplay.original &&
+      nt.bookPath == book.path &&
+      nt.chapter == chapter;
+
+  void _computeDisplay() {
+    final on = _translationShown;
+    final key =
+        '${book.path}|$chapter|$on|${nts.display.name}|${on ? nt.revision : 0}';
+    if (key == _dispKey) return;
+    _dispKey = key;
+    final src = _ch.paragraphs;
+    final paras = <String>[], map = <int>[];
+    final tr = on ? nt.shownTranslations : const <int, String>{};
+    for (final (i, para) in src.indexed) {
+      final t = tr[i];
+      if (on && nts.display == NovelTranslateDisplay.bilingual) {
+        paras.add(para);
+        map.add(i);
+        if (t != null) {
+          paras.add(t);
+          map.add(i);
+        }
+      } else {
+        paras.add(t ?? para);
+        map.add(i);
+      }
+    }
+    if (!listEquals(paras, _dispParas) || !listEquals(map, _dispSrc)) {
+      _dispParas = paras;
+      _dispSrc = map;
+      _dispSig++;
+    }
+  }
+
+  int _srcOf(int dispIndex) =>
+      dispIndex >= 0 && dispIndex < _dispSrc.length ? _dispSrc[dispIndex] : -1;
+
+  /// 지금 보이는 원문 문단 (펼침이면 좌우 두 쪽)
+  Set<int> visibleParagraphs() {
+    final out = <int>{};
+    if (_paged) {
+      if (_pages.isEmpty) return out;
+      final idx = <int>[];
+      if (_spread) {
+        final sp = spreadPages(_unitOf(page), _pages.length, rtl: _rtl);
+        for (final i in [sp.left, sp.right]) {
+          if (i != null) idx.add(i);
+        }
+      } else {
+        idx.add(page.clamp(0, _pages.length - 1));
+      }
+      for (final i in idx) {
+        for (final seg in _pages[i]) {
+          final s = _pagesSrcOf(seg.para);
+          if (s >= 0) out.add(s);
+        }
+      }
+    } else {
+      final n = _dispSrc.length;
+      if (n == 0) return out;
+      final c = (offset * (n - 1)).round();
+      for (var i = math.max(0, c - 3); i <= math.min(n - 1, c + 3); i++) {
+        out.add(_dispSrc[i]);
+      }
+    }
+    return out;
+  }
+
+  Timer? _visTimer;
+  void _scheduleVisible() {
+    _visTimer?.cancel();
+    _visTimer = Timer(const Duration(milliseconds: 250), () {
+      if (mounted && nts.enabled) nt.visible(visibleParagraphs());
+    });
+  }
+
+  Future<void> _paragraphMenu(int src) async {
+    if (src < 0 || src >= _ch.paragraphs.length) return;
+    final tr = nt.shownTranslations[src];
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            key: const Key('nt-para-view'),
+            leading: const Icon(Icons.compare_arrows_rounded),
+            title: const Text('원문 / 번역 보기'),
+            onTap: () => Navigator.pop(ctx, 'view'),
+          ),
+          ListTile(
+            key: const Key('nt-para-retranslate'),
+            leading: const Icon(Icons.refresh_rounded),
+            title: const Text('이 문단 다시 번역'),
+            onTap: () => Navigator.pop(ctx, 'para'),
+          ),
+          ListTile(
+            key: const Key('nt-page-retranslate'),
+            leading: const Icon(Icons.auto_stories_outlined),
+            title: Text(_spread ? '이 펼침(두 쪽) 다시 번역' : '이 쪽 다시 번역'),
+            onTap: () => Navigator.pop(ctx, 'page'),
+          ),
+        ]),
+      ),
+    );
+    if (!mounted || pick == null) return;
+    switch (pick) {
+      case 'view':
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            key: const Key('nt-para-dialog'),
+            content: SingleChildScrollView(
+              child: SelectableText(
+                  '${_ch.paragraphs[src]}\n\n— 번역 —\n${tr ?? '(아직 번역이 없어요)'}'),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx), child: const Text('닫기')),
+            ],
+          ),
+        );
+      case 'para':
+        await nt.retranslate(paras: {src});
+      case 'page':
+        await nt.retranslate(paras: visibleParagraphs());
+    }
+  }
+
+  /// 번역이 켜져 있으면 문단을 길게 눌러 원문 보기 · 재번역
+  Widget _paraGesture(int src, Widget child) => !nts.enabled || src < 0
+      ? child
+      : GestureDetector(
+          key: Key('nt-para-$src'),
+          behavior: HitTestBehavior.translucent,
+          onLongPress: () => _paragraphMenu(src),
+          child: child,
+        );
+
+  NovelTranslationActions get _translationActions => NovelTranslationActions(
+        onTranslateNow: () {
+          _ntOpened = '';
+          _ensureTranslationOpen();
+          nt.translateNow(visibleParagraphs());
+        },
+        onRetranslateChapter: () => nt.retranslate(),
+        onExport: _exportTranslation,
+        onClearBook: () async {
+          final n = await nt.cache.clearBook(book.path);
+          _reopenTranslation();
+          _toast('이 책의 번역 $n개를 지웠어요.');
+        },
+        onClearAll: () async {
+          final n = await nt.cache.clearAll();
+          _reopenTranslation();
+          _toast('소설 번역 캐시 $n개를 지웠어요.');
+        },
+      );
+
+  void _reopenTranslation() {
+    if (!mounted) return;
+    nt.cancel();
+    _ntOpened = '';
+    _ensureTranslationOpen();
+  }
+
+  Future<void> _exportTranslation(bool bilingual) async {
+    final r = await buildNovelExport(book,
+        bilingual: bilingual,
+        model: TranslationSettings.instance.geminiModel,
+        cache: nt.cache);
+    if (r.translated == 0) {
+      _toast('아직 저장된 번역이 없어요.');
+      return;
+    }
+    final safe = book.title.replaceAll(RegExp(r'[^\w가-힣 .-]+'), ' ').trim();
+    try {
+      final uri = await FilePicker.saveFile(
+        fileName:
+            '${safe.isEmpty ? 'novel' : safe}-${bilingual ? 'bilingual' : 'ko'}.txt',
+        bytes: Uint8List.fromList(utf8.encode(r.text)),
+        mimeType: 'text/plain',
+      );
+      if (uri != null) {
+        _toast('번역 ${r.translated}/${r.total}문단을 내보냈어요.');
+      }
+    } catch (e) {
+      _toast('내보내지 못했어요: $e');
+    }
   }
 
   // ---------- 이동 ----------
@@ -605,7 +882,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
   Widget _scrollView() {
     final style = ns.textStyle();
     final gap = ns.fontSize * ns.paragraphGap;
-    final paras = _ch.paragraphs;
+    final paras = _dispParas;
     final hasNext =
         chapter < chapterCount - 1 || (widget.source?.canLoad(1) ?? false);
     if (_pendingOffset != null) {
@@ -666,7 +943,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
           }
           return Padding(
             padding: EdgeInsets.only(top: i == 1 ? 0 : gap),
-            child: _text(paras[i - 1]),
+            child: _paraGesture(_srcOf(i - 1), _text(paras[i - 1])),
           );
         },
       ),
@@ -738,7 +1015,7 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
                 Padding(
                   padding:
                       EdgeInsets.only(top: k == 0 || seg.continued ? 0 : gap),
-                  child: _text(seg.text),
+                  child: _paraGesture(_pagesSrcOf(seg.para), _text(seg.text)),
                 ),
           ],
         ),
@@ -808,16 +1085,33 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
         lineHeightPx: scaler.scale(ns.fontSize) * ns.lineHeight);
     final h = c.maxHeight - _ins.top - _ins.bottom - reserve;
     // 글자 · 줄 간격 · 여백 · 화면 크기(회전) · 시스템 바가 바뀌면 키가 바뀌어 다시 나눠요
-    final key =
+    final layoutKey =
         '${book.path}|$chapter|${w.toStringAsFixed(1)}|${_hinge ?? '-'}|'
         '${h.toStringAsFixed(1)}|$_spread|${ns.fontSize}|${ns.lineHeight}|'
         '${ns.paragraphGap}|${scaler.scale(10)}';
+    final key = '$layoutKey|t$_dispSig';
     if (key != _pagesKey) {
+      // 번역이 새로 들어와 글만 바뀌었으면: 지금 쪽 첫 문단(원문 번호)이 든 쪽으로
+      int? anchor;
+      if (_pendingOffset == null &&
+          _pagesKey.isNotEmpty &&
+          layoutKey == _pagesLayoutKey &&
+          _pages.isNotEmpty) {
+        for (final seg in _pages[page.clamp(0, _pages.length - 1)]) {
+          final s = _pagesSrcOf(seg.para);
+          if (s >= 0) {
+            anchor = s;
+            break;
+          }
+        }
+      }
       final keep = _pendingOffset ?? (_pages.isEmpty ? 0.0 : offset);
       _pendingOffset = null;
       _pagesKey = key;
+      _pagesLayoutKey = layoutKey;
+      _pagesSrc = _dispSrc;
       _pages = paginate(
-        _ch.paragraphs,
+        _dispParas,
         style: ns.textStyle(),
         width: w,
         height: h,
@@ -830,7 +1124,13 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
         titleStrut: NovelSettings.strutFor(_titleStyle),
         locale: Localizations.maybeLocaleOf(context),
       );
-      final p = _pages.length <= 1 ? 0 : (keep * (_pages.length - 1)).round();
+      var p = _pages.length <= 1 ? 0 : (keep * (_pages.length - 1)).round();
+      if (anchor != null) {
+        final a = anchor;
+        final at = _pages
+            .indexWhere((pg) => pg.any((seg) => _pagesSrcOf(seg.para) >= a));
+        if (at >= 0) p = at;
+      }
       page = _firstOf(_unitOf(p)); // 펼침이면 그 쪽이 든 펼침의 첫 쪽
       _pager?.dispose();
       _pager = PageController(initialPage: _unitOf(page));
@@ -915,6 +1215,13 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
     return AppBar(
       backgroundColor: ns.theme.background.withValues(alpha: 0.96),
       foregroundColor: ns.theme.text,
+      // 소설 번역: 1줄 상태 배지 (모드 · 대기 / 진행 / 429 대기 / 일시정지 + 제어)
+      bottom: nts.enabled
+          ? PreferredSize(
+              preferredSize: const Size.fromHeight(30),
+              child: NovelTranslationBadge(queue: nt, color: ns.theme.text),
+            )
+          : null,
       leading: IconButton(
         key: const Key('novel-close'),
         tooltip: widget.closeLabel,
@@ -1043,7 +1350,9 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
         context: context,
         isScrollControlled: true,
         showDragHandle: true,
-        builder: (ctx) => const NovelSettingsSheet(),
+        builder: (ctx) => NovelSettingsSheet(
+            footer: NovelTranslationSection(
+                queue: nt, actions: _translationActions)),
       );
 
   @override
@@ -1053,6 +1362,8 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
     ScreenProfiles.instance.observe(
         MediaQuery.sizeOf(context), MediaQuery.displayFeaturesOf(context));
     _syncLayout();
+    _ensureTranslationOpen();
+    _computeDisplay();
     return VolumeKeyHandler(
       // 볼륨 키 (설정 > 조작 · 입력): 쪽 · 화 넘기기, '기기 음량'이면 그대로 음량
       actions: {
@@ -1147,7 +1458,10 @@ class NovelReaderScreenState extends State<NovelReaderScreen>
 class NovelSettingsSheet extends StatelessWidget {
   /// 설정 화면 안에 바로 넣을 때 (스크롤 없이 세로로 펼쳐 보여요)
   final bool embedded;
-  const NovelSettingsSheet({super.key, this.embedded = false});
+
+  /// 맨 아래에 붙일 묶음 (뷰어: 번역 동작 포함). 없으면 번역 설정만
+  final Widget? footer;
+  const NovelSettingsSheet({super.key, this.embedded = false, this.footer});
 
   @override
   Widget build(BuildContext context) {
@@ -1298,6 +1612,7 @@ class NovelSettingsSheet extends StatelessWidget {
             subtitle: const Text('어둡게 · 따뜻한 색 · 화면 꺼짐 방지'),
             onTap: () => showQuickAssistSheet(context),
           ),
+          footer ?? const NovelTranslationSection(),
         ];
         if (embedded) {
           return Padding(

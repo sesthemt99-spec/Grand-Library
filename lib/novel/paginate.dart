@@ -7,7 +7,11 @@ class PageSegment {
 
   /// 문단이 앞쪽에서 이어지는 조각인지 (들여쓰기 · 문단 간격 없이 붙여 보여 줌)
   final bool continued;
-  const PageSegment(this.text, {this.isTitle = false, this.continued = false});
+
+  /// 쪽 나눔에 넣은 문단 목록에서의 번호 (제목은 -1)
+  final int para;
+  const PageSegment(this.text,
+      {this.isTitle = false, this.continued = false, this.para = -1});
 }
 
 /// 좌우 페이지 넘김용 쪽 나누기.
@@ -54,7 +58,7 @@ List<List<PageSegment>> paginate(
   }
 
   final gap = (style.fontSize ?? 16) * paragraphGap;
-  for (final para in paragraphs) {
+  for (final (pi, para) in paragraphs.indexed) {
     var rest = para;
     var continued = false;
     while (rest.isNotEmpty) {
@@ -62,7 +66,7 @@ List<List<PageSegment>> paginate(
       final tp = layout(rest, style);
       final remain = height - used - before;
       if (tp.height <= remain) {
-        pages.last.add(PageSegment(rest, continued: continued));
+        pages.last.add(PageSegment(rest, continued: continued, para: pi));
         used += before + tp.height;
         tp.dispose();
         break;
@@ -80,7 +84,7 @@ List<List<PageSegment>> paginate(
         tp.dispose();
         if (pages.last.isEmpty) {
           // 한 줄도 못 들어가는 아주 작은 화면: 그냥 넣고 넘어감 (무한 반복 방지)
-          pages.last.add(PageSegment(rest, continued: continued));
+          pages.last.add(PageSegment(rest, continued: continued, para: pi));
           break;
         }
         newPage();
@@ -117,7 +121,7 @@ List<List<PageSegment>> paginate(
         cut = shorter;
         piece = rest.substring(0, cut).trimRight();
       }
-      pages.last.add(PageSegment(piece, continued: continued));
+      pages.last.add(PageSegment(piece, continued: continued, para: pi));
       rest = rest.substring(cut).trimLeft();
       continued = true;
       if (rest.isNotEmpty) newPage();

@@ -944,6 +944,8 @@ void main() {
       final mf = File('${dir.path}/app/src/main/AndroidManifest.xml')
           .readAsStringSync();
       expect('REQUEST_INSTALL_PACKAGES'.allMatches(mf).length, 1);
+      // 소설 번역 'Wi-Fi에서만' 확인용
+      expect('ACCESS_NETWORK_STATE'.allMatches(mf).length, 1);
       expect('androidx.core.content.FileProvider'.allMatches(mf).length, 1);
       expect(mf, contains(r'${applicationId}.update_files'));
       expect(mf.indexOf('<provider'), lessThan(mf.indexOf('</application>')));
@@ -954,7 +956,8 @@ void main() {
         'cacheDir',
         'canInstall',
         'openInstallSettings',
-        'install'
+        'install',
+        'isUnmetered'
       ]) {
         expect(act, contains('"$m"'));
       }
