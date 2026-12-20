@@ -114,17 +114,56 @@ void main() {
   });
 
   group('워크플로', () {
-    test('PR 병합 [release] · 수동 bump_patch → 자동 태그, 기존 트리거 유지', () {
-      expect(wf,
-          contains('pull_request:\n    types: [closed]\n    branches: [main]'));
-      expect(wf, contains('github.event.pull_request.merged == true'));
-      expect(wf, contains("grep -qi '\\[release\\]'")); // 대소문자 무시
-      expect(wf, contains('bump_patch:'));
-      expect(wf, contains("tags: ['v*']"));
-      expect(wf, contains('release:\n        description'));
+    String step(String name) {
+      var i = wf.indexOf("- name: '$name'");
+      if (i < 0) i = wf.indexOf('- name: $name');
+      expect(i, greaterThanOrEqualTo(0), reason: name);
+      final j = wf.indexOf('\n      - ', i + 1);
+      return wf.substring(i, j < 0 ? wf.length : j);
+    }
+
+    test('main 푸시 + 병합 PR 제목 [release] 일 때만 자동 태그, 수동 옵션 유지', () {
+      // pull_request(closed) 트리거는 없애고 main 푸시에서 병합 PR 제목을 조회
+      expect(wf, isNot(contains('types: [closed]')));
+      expect(
+          wf,
+          contains(
+              "github.event_name == 'push' && github.ref == 'refs/heads/main'"));
+      final want = step('병합 PR 제목 [release] 확인');
+      expect(want, contains(r'commits/$GITHUB_SHA/pulls'));
+      expect(want, contains('.merged_at != null'));
+      expect(want, contains(r"grep -qi '\[release\]'")); // 대소문자 무시
+      expect(want, contains('Merge pull request #')); // 예비 조회
+      expect(want, isNot(contains('--format=%B'))); // 커밋 메시지는 보지 않음
+      // 수동 실행 옵션 그대로
+      for (final k in [
+        'release:\n        description',
+        'tag:\n        description',
+        'bump_patch:'
+      ]) {
+        expect(wf, contains(k));
+      }
+      expect(
+          wf,
+          contains(
+              "(github.event_name == 'workflow_dispatch' && inputs.bump_patch)"));
       expect(wf, contains('python3 tool/auto_release.py next'));
       expect(wf, contains('git push --atomic origin HEAD:refs/heads/main'));
-      expect(wf, contains('permissions:\n  contents: write'));
+      expect(wf, contains("tags: ['v*']"));
+      expect(wf,
+          contains('permissions:\n  contents: write\n  pull-requests: read'));
+    });
+
+    test('태그는 pubspec 버전 그대로 vX.Y.Z, 이미 있으면 건너뜀 (실패 아님)', () {
+      final t = step('pubspec 버전으로 태그 만들기');
+      expect(t, contains("steps.want.outputs.release == 'true'"));
+      expect(t, contains(r'tag="v$version"'));
+      expect(t, contains("grep -m1 '^version:' pubspec.yaml"));
+      expect(t, contains('--check-version'));
+      expect(t, contains('git ls-remote --exit-code --tags origin'));
+      expect(t, contains('exit 0')); // 이미 있으면 성공으로 건너뜀
+      expect(t, isNot(contains('auto_release.py'))); // 버전을 올리지 않음
+      expect(t, contains(r'git push origin "refs/tags/$tag"'));
     });
 
     test('무한 루프 없음: GITHUB_TOKEN 푸시 + 같은 실행 안에서 새 태그 빌드', () {
@@ -132,14 +171,11 @@ void main() {
       expect(wf, isNot(contains('secrets.RELEASE_PAT')));
       expect(wf, isNot(contains('persist-credentials: false')));
       expect(wf, contains('needs: auto-tag'));
-      expect(wf, contains('ref: \${{ needs.auto-tag.outputs.tag }}'));
+      expect(wf, contains(r'ref: ${{ needs.auto-tag.outputs.tag }}'));
       expect(wf, contains("needs.auto-tag.outputs.tag != ''"));
       expect(wf, contains('GL_AUTO_TAG'));
-      // 병합 PR 이라도 [release] 가 없으면 빌드 잡도 돌지 않음 (main 푸시 빌드가 따로 있음)
-      expect(
-          wf,
-          contains(
-              "(github.event_name != 'pull_request' || needs.auto-tag.outputs.tag != '')"));
+      // [release] 가 없어도 main 푸시는 빌드 · 검증 (auto-tag 실패 때만 멈춤)
+      expect(wf, contains("always() && needs.auto-tag.result != 'failure'"));
       // 동시에 병합돼도 한 번에 하나씩
       expect(wf, contains('group: auto-release-tag'));
     });
