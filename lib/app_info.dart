@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.23.2';
-const int appBuild = 64;
+const String appVersion = '1.23.3';
+const int appBuild = 65;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,11 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.23.3', '번역 칩 비침 · 끝글자 밀림 줄이기', [
+    '칩 배경을 더 불투명하게 (대사 92% · 효과음 80%) — 원문 글자가 비치지 않게, 칩 크기는 그대로 글자만큼',
+    '어절 중간에서 줄이 갈리지 않게 ("일환으 / 로" → "일환으로") · 마지막 줄에 한두 글자만 남지 않게 고르게 나눠요 · 넘치면 말없이 잘리지 않고 …',
+    '최소 글자 크기 일반 8.5pt · 짧은 대사(4자 이하) 7.5pt, 여백 2.0~4.5, 줄 간격 1.15~1.2 · 실제 글꼴 · 굵기로 재서 그린 대로 맞아요',
+  ]),
   PatchNote('1.23.2', '말풍선 번역 칩 가독성', [
     '짧은 말풍선("…" · "!?")은 작은 글자로도 그대로 보이고, 좁고 긴 세로 말풍선은 한 자씩 세로로 · 한 줄 칸에 긴 대사는 절반 이상 보일 때만 …로 줄여요 (그보다 좁으면 아이콘 → 팝업)',
     '칩은 말풍선 상자 가운데에 글자 크기만큼만, 배경은 조금 더 투명하게(82%) · 모서리와 여백은 상자 크기에 맞게 · 줄 간격 1.12 — 컷을 덜 가려요 · 화면 가장자리에 살짝 걸친 칩은 안으로 밀어 잘리지 않게',
