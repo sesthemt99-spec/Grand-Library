@@ -66,11 +66,17 @@ void main() {
     expect(cl, contains('## [$appVersion]'));
     final n = notes('v$appVersion')['notes']!;
     expect(n, contains('### 통합 변경'));
-    for (final pr in ['#41', '#42', '#43', '#44']) {
-      expect(n, contains(pr));
+    // 현재 버전 절 본문이 그대로 들어가고, 다른 버전 절은 섞이지 않아요
+    final start = cl.indexOf('## [$appVersion]');
+    final next = cl.indexOf('\n## [', start + 1);
+    final body = cl
+        .substring(cl.indexOf('\n', start) + 1, next < 0 ? cl.length : next)
+        .trim();
+    expect(n, contains(body));
+    if (next >= 0) {
+      final other = cl.substring(next + 1, cl.indexOf('\n', next + 1));
+      expect(n, isNot(contains(other.replaceFirst('## ', '### '))));
     }
-    expect(n, contains('실기기'));
-    // 다른 버전 절은 섞이지 않아요
     expect(n.indexOf('### 통합 변경'), lessThan(n.indexOf('### 설치')));
   });
 
