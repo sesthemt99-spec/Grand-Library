@@ -12,6 +12,7 @@ import 'store.dart';
 import 'update/update_flow.dart';
 import 'web/bookmark_updates.dart';
 import 'features/manga_translation/translation_settings.dart';
+import 'features/novel_translation/novel_translation_settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,6 +26,8 @@ Future<void> main() async {
   await BookmarkUpdates.instance.load();
   await TranslationSettings.instance
       .load(); // 만화 번역 (lib/features/manga_translation)
+  await NovelTranslationSettings.instance
+      .load(); // 소설 번역 (lib/features/novel_translation)
   runApp(ToonHubApp(store: store));
 }
 

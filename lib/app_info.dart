@@ -7,8 +7,8 @@ const String appName = 'Grand Library';
 const String appNameKo = '대도서관';
 const String appFullName = '$appNameKo · $appName';
 
-const String appVersion = '1.23.4';
-const int appBuild = 66;
+const String appVersion = '1.24.0';
+const int appBuild = 67;
 String get appVersionLabel => '$appVersion ($appBuild)';
 
 /// 제작자
@@ -26,6 +26,12 @@ class PatchNote {
 /// 최근 주요 변경 (새 버전이 위). 새 버전을 내면 맨 위에 한 줄 더하고
 /// [appVersion]과 같은 번호로 맞춰 주세요 (테스트가 확인).
 const List<PatchNote> patchNotes = [
+  PatchNote('1.24.0', '소설 번역 (TXT · EPUB)', [
+    '소설 뷰어에서 Gemini로 번역해 원문 · 번역 · 병기로 볼 수 있어요 (원본 파일은 그대로, 화면에서만 바꿔 보여요) · 키 · 모델은 만화 번역 설정 그대로',
+    '두 가지 모드: 실시간(지금 보이는 쪽부터, 펼침이면 좌우 두 쪽) · 백그라운드(기본, 화 전체를 차례로 번역한 뒤 한꺼번에) + "지금 이 쪽만 즉시 번역"',
+    '문단 경계를 지킨 청크 큐 · 요청 간격 · 429는 Retry-After(없으면 지수 백오프) · 연속 실패 시 자동 일시정지(남은 청크 보존) · Wi-Fi에서만 · 요청 · 토큰 카운터',
+    '상단바 1줄 배지(대기 / 진행 n/m · % / 429 대기 / 일시정지 + 일시정지 · 재개 · 취소), 문단 길게 눌러 원문 보기 · 다시 번역, 번역본 · 병기 TXT 내보내기, 캐시 자동 만료 · 비우기',
+  ]),
   PatchNote('1.23.4', '자동 릴리스 워크플로 점검', [
     '[release] 키워드 기반 자동 태그 · Release 워크플로 점검 (앱 기능 변경 없음)',
   ]),
