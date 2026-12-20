@@ -111,8 +111,16 @@ class _BubbleChipState extends State<BubbleChip> {
     final l = widget.line;
     final text = _source && l.src.isNotEmpty ? l.src : l.ko;
     final r = widget.rect;
+    // 측정과 그리기에 같은 글꼴 · 굵기를 써야 끝글자가 다음 줄로 밀리지 않아요
+    final style = DefaultTextStyle.of(context).style.merge(TextStyle(
+          color: Colors.black87,
+          fontStyle: l.isSfx ? FontStyle.italic : FontStyle.normal,
+          fontWeight: l.isSfx ? FontWeight.w700 : FontWeight.w500,
+          letterSpacing: 0,
+        ));
     final fit = fitBubbleText(text, r.size,
         maxFont: l.isSfx ? 14 : 16,
+        style: style,
         textScaler: MediaQuery.textScalerOf(context));
     if (fit.fallback) {
       final d = (r.shortestSide.clamp(16.0, 22.0)).toDouble();
@@ -150,27 +158,27 @@ class _BubbleChipState extends State<BubbleChip> {
             constraints: BoxConstraints(maxWidth: r.width, maxHeight: r.height),
             padding: EdgeInsets.all(fit.padding),
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: l.isSfx ? 0.68 : 0.82),
+              color: Colors.white.withValues(
+                  alpha: l.isSfx ? bubbleSfxOpacity : bubbleSpeechOpacity),
               borderRadius: BorderRadius.circular(bubbleRadius(r.size)),
               border: widget.onDemand
                   ? Border.all(
                       color: const Color(0xFFFFB74D).withValues(alpha: 0.85))
                   : null,
             ),
-            child: Text(
-              fit.vertical ? fit.text : text,
-              key: Key('mt-bubble-text-${l.id}'),
-              maxLines: fit.maxLines,
-              overflow:
-                  fit.ellipsis ? TextOverflow.ellipsis : TextOverflow.clip,
-              softWrap: true,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Colors.black87,
-                fontSize: fit.fontSize,
-                height: fit.lineHeight,
-                fontStyle: l.isSfx ? FontStyle.italic : FontStyle.normal,
-                fontWeight: l.isSfx ? FontWeight.w700 : FontWeight.w500,
+            // 계산한 폭으로 그려 측정과 같은 줄바꿈 (칩은 글자만큼만 → 커지지 않아요)
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: fit.width),
+              child: Text(
+                fit.ellipsis ? text : fit.text,
+                key: Key('mt-bubble-text-${l.id}'),
+                maxLines: fit.maxLines,
+                // 혹시 넘치면 잘린 글자 대신 …
+                overflow: TextOverflow.ellipsis,
+                softWrap: true,
+                textAlign: TextAlign.center,
+                style: style.copyWith(
+                    fontSize: fit.fontSize, height: fit.lineHeight),
               ),
             ),
           ),
