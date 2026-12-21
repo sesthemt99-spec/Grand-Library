@@ -2,9 +2,10 @@ name: Build APK
 
 on:
   # 브랜치 푸시: 빌드 + Artifacts 업로드 (예전과 같음)
-  # main 푸시(PR 병합): 그 커밋의 병합 PR 제목에 [release] 가 있을 때만
+  # main 푸시(PR 병합): 병합 PR 제목에 [release] 가 있거나 pubspec 버전이 최신 정식 태그보다 높으면
   #   pubspec 버전 그대로 vX.Y.Z 태그 → 빌드 → GitHub Release (태그가 이미 있으면 건너뜀)
-  #   [release] 가 없으면 빌드 · 검증만
+  #   제목에 [no-release] / [skip release] 가 있으면 버전이 올라가도 건너뜀
+  #   그 밖에는 빌드 · 검증만
   # v* 태그 푸시 (예: v1.17.2): 빌드 + Artifacts + GitHub Release 에 서명된 APK 첨부
   push:
     branches: ['**']
@@ -51,7 +52,11 @@ jobs:
           ref: ${{ github.event_name == 'push' && github.sha || 'main' }}
           fetch-depth: 0
 
-      # main 푸시: 이 커밋을 만든 병합 PR 의 제목에 [release] 가 있는지 (대소문자 무시)
+      # main 푸시: 아래 둘 중 하나라도 맞으면 릴리스 (공통 규약)
+      #   1) 이 커밋을 만든 병합 PR 의 제목에 [release] (대소문자 무시)
+      #   2) pubspec 버전이 기존 최신 정식 태그(vX.Y.Z)보다 높음
+      #   예외: 제목에 [no-release] / [skip release] 가 있으면 버전이 올라가도 건너뜀
+      #   pubspec 버전이 최신 정식 태그보다 낮으면 releases/latest 를 되돌리므로 건너뜀
       - name: '병합 PR 제목 [release] 확인'
         id: want
         if: github.event_name == 'push'
@@ -70,13 +75,44 @@ jobs:
           number=$(printf '%s' "$pr" | cut -f1)
           title=$(printf '%s' "$pr" | cut -f2-)
           echo "number=$number" >> "$GITHUB_OUTPUT"
-          if [ -n "$title" ] && grep -qi '\[release\]' <<< "$title"; then
-            echo "release=true" >> "$GITHUB_OUTPUT"
-            echo "병합 PR #$number 제목에 [release] → 태그 · Release 진행: $title"
-          else
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            echo "병합 PR 제목에 [release] 가 없어(${number:+PR #}${number:-PR 없음}) 태그 · Release 를 건너뛰고 빌드 · 검증만 해요."
+
+          # pubspec 버전 vs 최신 정식 태그 (RC · 베타 태그는 비교에서 빼요)
+          version=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          git fetch -q origin --tags
+          latest=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
+          bumped=false
+          lower=false
+          if [ -z "$latest" ]; then
+            bumped=true
+          elif [ "$version" != "${latest#v}" ]; then
+            if [ "$(printf '%s\n%s\n' "${latest#v}" "$version" | sort -V | tail -n1)" = "$version" ]; then
+              bumped=true
+            else
+              lower=true
+            fi
           fi
+          echo "pubspec $version · 최신 정식 태그 ${latest:-없음} · 버전 상승=$bumped"
+
+          release=false
+          if [ -n "$title" ] && grep -qiE '\[(no-release|skip release)\]' <<< "$title"; then
+            why="병합 PR #$number 제목에 [no-release]/[skip release] → 버전과 관계없이 태그 · Release 를 건너뛰고 빌드 · 검증만 해요."
+          elif [ -n "$title" ] && grep -qi '\[release\]' <<< "$title"; then
+            release=true
+            why="병합 PR #$number 제목에 [release] → 태그 · Release 진행: $title"
+          elif [ "$bumped" = true ]; then
+            release=true
+            why="pubspec 버전 $version 이 최신 정식 태그 ${latest:-없음} 보다 높아요 → 태그 · Release 진행 (${number:+PR #}${number:-PR 없음})"
+          else
+            why="[release] 가 없고 버전도 그대로라(${number:+PR #}${number:-PR 없음}) 태그 · Release 를 건너뛰고 빌드 · 검증만 해요."
+          fi
+          if [ "$release" = true ] && [ "$lower" = true ]; then
+            release=false
+            why="pubspec 버전 $version 이 최신 정식 태그 $latest 보다 낮아 태그 · Release 를 건너뛰어요."
+            echo "::warning::$why"
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "$why"
+          echo "### 릴리스 판단: release=$release — $why" >> "$GITHUB_STEP_SUMMARY"
 
       # pubspec 버전 그대로 vX.Y.Z 태그 (이미 있으면 만들지 않고 건너뜀 · 실패 아님)
       - name: pubspec 버전으로 태그 만들기

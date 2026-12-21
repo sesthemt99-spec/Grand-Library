@@ -5,14 +5,14 @@
 | 저장소 | 적용 | 비고 |
 |---|---|---|
 | `sesthemt99-spec/Grand-Library` | **공통 규약 적용** | 기준 구현 (PR #30 v1.19.1 → 현재 v1.23.4) |
-| `sesthemt99-spec/keymaping` | **공통 규약 적용** | 기준 PR #23, 현재 값은 아직 확인 전 |
+| `sesthemt99-spec/keymaping` | **공통 규약 적용** | 기준 PR #23, 릴리스 워크플로는 이번 정렬 PR에서 확인 |
 | `sesthemt99-spec/watch-m100-reader` | **제외 — 별도 트랙(독립 관리)** | 아래 참고 |
 
 - **제외 사유 (`watch-m100-reader`):** 워치 전용 자동 업데이트 호환성 때문에 공통 규약을 따르지 않고 독립적으로 관리해요.
   - 태그 `v1.1.<코드>-vc<코드>` 형식과 `latest` 릴리스를 그대로 유지해요.
   - 이 태그는 1장의 정식/프리릴리스 판별 규칙과 맞지 않아요. 그래서 이 문서의 MUST · SHOULD는 이 저장소에 적용하지 않고, 현황표 · 체크리스트에서도 뺐어요.
   - 다시 넣으려면 워치 업데이트 호환 방안을 먼저 정하고, 이 문서를 바꾸는 PR에서 적용 대상에 추가해요.
-- 상태: **초안**이에요. 마지막 갱신 2026-12-21 (Grand-Library v1.23.4 기준).
+- 상태: **초안**이에요. 마지막 갱신 2026-12-21 (Grand-Library v1.24.0 · keymaping v1.7.18 기준, 버전 상승 트리거 · `[no-release]` 예외 추가).
 - `keymaping`의 현재 값은 이 문서를 쓸 때 열어 보지 않았어요(표에 "미확인"으로 적었어요). 적용할 때 '현재 → 목표' 차이를 채워 주세요.
 - 규칙의 강도는 **MUST**(반드시), **SHOULD**(권장), **MAY**(선택)로 적어요.
 
@@ -27,7 +27,9 @@
 | 그 밖의 태그 | **MUST** 릴리스 단계에서 실패시킴 (`v1.20`, `1.2.3`, `v1.2.3-foo`) | Grand-Library: `release_notes.py --kind` |
 | 태그 ↔ 앱 버전 | **MUST** 태그의 `X.Y.Z`가 `pubspec.yaml`의 `version` 이름과 같아야 해요(RC 꼬리표 제외) | 다르면 Release에 올리지 않음 |
 | 빌드 번호 (`+N`, versionCode) | **MUST** 릴리스마다 늘어나야 해요 | 덮어쓰기 설치 조건 |
-| 자동 릴리스 | **MUST** `main` 푸시 커밋의 병합 PR 제목에 `[release]`(대소문자 무시)가 있을 때만 pubspec 버전 그대로 `vX.Y.Z` 태그 · Release. 같은 태그가 있으면 **MUST** 건너뜀(실패 아님) | 수동 `bump_patch`는 패치 +1 (프리릴리스 태그는 계산에서 빼요) |
+| 자동 릴리스 | **MUST** `main` 병합 시 ① 병합 PR 제목에 `[release]`(대소문자 무시)가 있거나 ② 앱 버전(pubspec · Gradle `versionName`)이 최신 정식 태그(`vX.Y.Z`, 프리릴리스 제외)보다 높으면, 그 버전 그대로 `vX.Y.Z` 태그 · Release. 같은 태그가 있으면 **MUST** 건너뜀(실패 아님) | 수동 `bump_patch`는 패치 +1 (프리릴리스 태그는 계산에서 빼요) |
+| 릴리스 예외 | **MUST** PR 제목에 `[no-release]` 또는 `[skip release]`(대소문자 무시)가 있으면 버전이 올라가도 태그 · Release를 건너뜀. 앱 버전이 최신 정식 태그보다 낮으면 `releases/latest`를 되돌리므로 **MUST** 건너뜀 | 그 밖의 병합(문서 · CI, 버전 변동 없음)은 빌드 · 검증만 |
+| 수동 실행 | **MUST** `workflow_dispatch`를 유지 | |
 | RC 내기 | **SHOULD** 앱 버전을 `X.Y.Z`로 올린 커밋에 `vX.Y.Z-rc.N` 태그를 직접 푸시 | 자동 버전 올림은 정식만 만들어요 |
 
 ## 2. Release 자산 · 플래그
@@ -119,13 +121,14 @@
 
 | 항목 | Grand-Library | keymaping (PR #23) |
 |---|---|---|
-| 패키지 ID | `com.toonhub.toonhub` | 미확인 |
-| app-slug | `grand-library` | 미확인 |
-| 최신 정식 태그 | `v1.23.4` (Release · APK · `.sha256` 자동 발행 확인, PR #47) | `v1.7.17` |
+| 패키지 ID | `com.toonhub.toonhub` | `com.personal.padmapper` |
+| app-slug | `grand-library` | `padmapper` (자산 `padmapper-vX.Y.Z.apk`) |
+| 최신 정식 태그 | `v1.23.4` (Release · APK · `.sha256` 자동 발행 확인, PR #47) | `v1.7.18` |
 | RC 태그 | 규칙만 있음 (발행한 RC 없음) | `v1.7.18-rc1` (예전 표기) |
-| 자동 릴리스 | `main` 병합 PR 제목 `[release]` → pubspec 버전 그대로 태그 · Release, 같은 태그면 건너뜀 (PR #46) | 미확인 |
-| Release 본문 | 패치노트 + `CHANGELOG.md` 같은 버전 절 + 커밋 목록 + 서명 지문 (PR #45) | 미확인 |
-| 워크플로 권한 | `contents: write`, `pull-requests: read` | 미확인 |
+| 버전 기준 | `pubspec.yaml` `version` | `app/build.gradle.kts` `versionName` |
+| 자동 릴리스 | `main` 병합 PR 제목 `[release]` 또는 pubspec 버전 상승 → 그 버전 그대로 태그 · Release, `[no-release]`/`[skip release]` 예외, 같은 태그면 건너뜀 | PR closed(merged) + 제목 `[release]` 또는 `versionName` 상승 → 태그 · Release, 같은 예외 · 건너뜀 |
+| Release 본문 | 패치노트 + `CHANGELOG.md` 같은 버전 절 + 커밋 목록 + 서명 지문 (PR #45) | `CHANGELOG.md` `## X.Y.Z` 절 + 서명 지문 |
+| 워크플로 권한 | `contents: write`, `pull-requests: read` | `contents: write`, `pull-requests: read` |
 | `.sha256` 짝 · 전후 검증 | 있음 | 미확인 |
 | RC → 프리릴리스 · latest 제외 | 있음 | 미확인 |
 | 8단계 · 13종 | 있음 | 미확인 |
@@ -133,7 +136,7 @@
 | ETag · 쿨다운 | 있음 | 미확인 |
 | Range · 416 · 스윕 | 있음 | 미확인 |
 | FileProvider `.update_files` | 있음 (aapt2 확인) | 미확인 |
-| 서명 Secrets 이름 | 3장의 4개 | 미확인 |
+| 서명 Secrets 이름 | 3장의 4개 | `SIGNING_KEY_STORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD` (이름 유지, 없으면 릴리스 실패) |
 
 ## 6. 남은 체크리스트
 
@@ -148,7 +151,7 @@
 - [ ] APK마다 `.sha256` 짝 + 올리기 전후 검증
 - [ ] 8단계 상태머신 · 13종 오류 코드 · `keymaping_updater:` 네임스페이스(예전 키 이전 포함)
 - [ ] ETag · 쿨다운, `.part` 이어받기 · 전역 정리, FileProvider `.update_files`
-- [ ] `[release]` PR 제목 자동 릴리스와 `permissions: contents: write`, `pull-requests: read`
+- [x] `[release]` · 버전 상승 자동 릴리스, `[no-release]` 예외와 `permissions: contents: write`, `pull-requests: read` (keymaping 릴리스 정렬 PR)
 
 **추후 `release-kit` 이관** (두 저장소가 같은 도구를 쓰도록)
 - [ ] 릴리스 도구: 태그 판별 · 버전 확인 · Release 본문(`release_notes.py`), 자산 검증(`verify_release_assets.py`), 수동 `bump_patch`(`auto_release.py`)

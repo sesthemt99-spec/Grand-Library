@@ -200,9 +200,12 @@ MangaTranslate/<시리즈>/<N화>/out/chapter_N_kr.json  확정 번역본
 
 ## 🚀 릴리스 · 서명 (관리자용)
 
-### 자동 릴리스 — `[release]` PR 병합
+### 자동 릴리스 — `[release]` PR 병합 또는 버전 상승
 
-평소에는 자동 릴리스가 꺼져 있어요. `main`에 병합(푸시)된 커밋의 **병합 PR 제목**에 `[release]`(대소문자 무관)가 있을 때만 Build APK 워크플로가 다음 순서로 진행해요.
+`main`에 병합(푸시)된 커밋이 아래 중 **하나라도** 맞으면 Build APK 워크플로가 다음 순서로 진행해요.
+
+- **병합 PR 제목**에 `[release]`(대소문자 무관)가 있음
+- `pubspec.yaml` 버전이 최신 정식 태그(`vX.Y.Z`, RC 제외)보다 높음
 
 1. **태그:** 버전을 올리지 않고 `pubspec.yaml` 버전 그대로 `vX.Y.Z` 태그를 병합 커밋에 붙여요. 그래서 PR 안에서 pubspec · `lib/app_info.dart` · `CHANGELOG.md`를 먼저 새 버전으로 맞춰 두세요.
    - 같은 태그가 이미 있으면 새로 만들지 않고 건너뛰어요(실패 아님). 빌드 · 검증은 그대로 해요.
@@ -210,7 +213,8 @@ MangaTranslate/<시리즈>/<N화>/out/chapter_N_kr.json  확정 번역본
    - Release에는 `grand-library-vX.Y.Z.apk`와 `.sha256`이 붙어요.
    - 본문에는 `CHANGELOG.md`의 같은 버전 절(통합 변경), 앱 패치노트(변경 요약), 지난 태그 이후 커밋, 서명 지문이 들어가요.
 
-- **릴리스하지 않을 때:** 제목에 `[release]`를 넣지 않고 병합해요. 그러면 APK 빌드 · 검증만 하고 태그 · Release는 건너뛰어요.
+- **릴리스하지 않을 때:** 버전을 그대로 두고 `[release]` 없이 병합하면 APK 빌드 · 검증만 해요. 버전을 올렸지만 아직 발행하지 않으려면 제목에 `[no-release]`(또는 `[skip release]`)를 넣어요 — 이 예외가 `[release]`·버전 상승보다 우선해요.
+- **낮은 버전:** pubspec 버전이 최신 정식 태그보다 낮으면 `releases/latest`를 되돌리지 않도록 태그 · Release를 건너뛰어요(경고만).
 - **RC · 프리릴리스:** `vX.Y.Z-rc.N`·`-beta.N` 태그는 **프리릴리스**로 올리고 `releases/latest`에는 넣지 않아요. 그래서 앱 안 업데이트는 정식 버전만 안내해요(앱도 RC 태그는 무시해요). 이때 앱 버전은 태그의 `X.Y.Z`와 같아야 해요.
 - **자산 검증:** APK마다 `.sha256`을 만들고, 0바이트·누락·형식·해시 불일치가 있으면 올리지 않아요. 올린 뒤에도 Release 자산 짝, 프리릴리스 표시, `releases/latest`, 올라간 `.sha256` 내용을 다시 확인해요. 빌드한 APK에 설치 권한과 FileProvider(`com.toonhub.toonhub.update_files`)가 있는지도 확인해요.
 - **수동 릴리스:**
@@ -281,7 +285,7 @@ lib/
 test/                  단위 · 위젯 테스트
 tool/                  CI 도구(서명 · 인앱 업데이트 설정 · 사진 권한 매니페스트, 자동 버전, Release 노트), 아이콘 생성, 개발용 점검 스크립트
 branding/              런처 아이콘 (CI가 android 리소스로 복사)
-.github/workflows/     Build APK: 빌드 · 서명 · Artifacts · 병합 PR 제목 [release] 자동 태그 · GitHub Release
+.github/workflows/     Build APK: 빌드 · 서명 · Artifacts · [release]·버전 상승 자동 태그 · GitHub Release
 ```
 
 ## 참고

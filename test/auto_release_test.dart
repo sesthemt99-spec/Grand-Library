@@ -154,6 +154,23 @@ void main() {
           contains('permissions:\n  contents: write\n  pull-requests: read'));
     });
 
+    test('버전 상승도 릴리스 트리거, [no-release] · [skip release] 는 예외', () {
+      final want = step('병합 PR 제목 [release] 확인');
+      // pubspec 버전 vs 최신 정식 태그 (RC · 베타 태그 제외)
+      expect(want, contains("grep -m1 '^version:' pubspec.yaml"));
+      expect(want, contains(r"grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'"));
+      expect(want, contains('sort -V'));
+      expect(want, contains(r'elif [ "$bumped" = true ]; then'));
+      // 예외 키워드가 [release] · 버전 상승보다 먼저 (대소문자 무시)
+      final skip = want.indexOf(r"grep -qiE '\[(no-release|skip release)\]'");
+      expect(skip, greaterThanOrEqualTo(0));
+      expect(skip, lessThan(want.indexOf(r"grep -qi '\[release\]'")));
+      expect(skip, lessThan(want.indexOf(r'"$bumped" = true')));
+      // 최신 태그보다 낮은 버전은 releases/latest 를 되돌리므로 건너뜀
+      expect(want, contains(r'[ "$lower" = true ]'));
+      expect(want, contains(r'echo "release=$release" >> "$GITHUB_OUTPUT"'));
+    });
+
     test('태그는 pubspec 버전 그대로 vX.Y.Z, 이미 있으면 건너뜀 (실패 아님)', () {
       final t = step('pubspec 버전으로 태그 만들기');
       expect(t, contains("steps.want.outputs.release == 'true'"));
