@@ -1,9 +1,19 @@
-# 릴리스 · 자가 업데이트 공통 규약 (초안 v0.1)
+# 릴리스 · 자가 업데이트 공통 규약 (초안 v0.2)
 
-대상 저장소: `sesthemt99-spec/keymaping`, `sesthemt99-spec/Grand-Library`, `sesthemt99-spec/watch-m100-reader`
+## 적용 대상 · 제외
 
-- 상태: **초안**이에요. 기준 구현은 Grand-Library PR #30(v1.19.1)이에요.
-- `keymaping`, `watch-m100-reader`의 현재 값은 이 문서를 쓸 때 열어 보지 않았어요(표에 "미확인"으로 적었어요). 각 저장소에 적용할 때 '현재 → 목표' 차이를 채워 주세요.
+| 저장소 | 적용 | 비고 |
+|---|---|---|
+| `sesthemt99-spec/Grand-Library` | **공통 규약 적용** | 기준 구현 (PR #30 v1.19.1 → 현재 v1.23.4) |
+| `sesthemt99-spec/keymaping` | **공통 규약 적용** | 기준 PR #23, 현재 값은 아직 확인 전 |
+| `sesthemt99-spec/watch-m100-reader` | **제외 — 별도 트랙(독립 관리)** | 아래 참고 |
+
+- **제외 사유 (`watch-m100-reader`):** 워치 전용 자동 업데이트 호환성 때문에 공통 규약을 따르지 않고 독립적으로 관리해요.
+  - 태그 `v1.1.<코드>-vc<코드>` 형식과 `latest` 릴리스를 그대로 유지해요.
+  - 이 태그는 1장의 정식/프리릴리스 판별 규칙과 맞지 않아요. 그래서 이 문서의 MUST · SHOULD는 이 저장소에 적용하지 않고, 현황표 · 체크리스트에서도 뺐어요.
+  - 다시 넣으려면 워치 업데이트 호환 방안을 먼저 정하고, 이 문서를 바꾸는 PR에서 적용 대상에 추가해요.
+- 상태: **초안**이에요. 마지막 갱신 2026-12-21 (Grand-Library v1.23.4 기준).
+- `keymaping`의 현재 값은 이 문서를 쓸 때 열어 보지 않았어요(표에 "미확인"으로 적었어요). 적용할 때 '현재 → 목표' 차이를 채워 주세요.
 - 규칙의 강도는 **MUST**(반드시), **SHOULD**(권장), **MAY**(선택)로 적어요.
 
 ---
@@ -93,7 +103,7 @@
 | 쿨다운 끝 | **MUST** `Retry-After`(초 또는 HTTP 날짜) → `X-RateLimit-Reset`(epoch 초) → 기본 15분. 최대 6시간 |
 | 쿨다운 중 | **MUST** 수동 확인이어도 네트워크를 쓰지 않고 `rateLimited`(남은 시간)를 돌려줘요 |
 | 자동 확인 간격 | **SHOULD** 3시간. 자동 확인 실패는 조용히, 수동 확인만 안내 |
-| 저장 네임스페이스 | **MUST** `<app_snake>_updater:` 접두어 — `grand_library_updater:`, `keymaping_updater:`, `watch_m100_reader_updater:` |
+| 저장 네임스페이스 | **MUST** `<app_snake>_updater:` 접두어 — `grand_library_updater:`, `keymaping_updater:` |
 | 키 | `etag`, `latest_body`, `last_check_ms`, `cooldown_until_ms`, `cooldown_reason`, `skip_version` |
 
 ### 4.5 설치 경로 (Android)
@@ -105,21 +115,48 @@
 
 ---
 
-## 5. 저장소별 현황 (적용 시 채우기)
+## 5. 저장소별 현황 (적용 대상 2개)
 
-| 항목 | Grand-Library (PR #30) | keymaping (PR #23) | watch-m100-reader |
-|---|---|---|---|
-| 패키지 ID | `com.toonhub.toonhub` | 미확인 | 미확인 |
-| app-slug | `grand-library` | 미확인 | 미확인 |
-| 정식 / RC 태그 | `v1.19.1` / `v1.19.2-rc.1`(예정) | `v1.7.17` / `v1.7.18-rc1`(예전 표기) | 미확인 |
-| `.sha256` 짝 · 전후 검증 | 있음 | 미확인 | 미확인 |
-| RC → 프리릴리스 · latest 제외 | 있음 | 미확인 | 미확인 |
-| 8단계 · 13종 | 있음 | 미확인 | 미확인 |
-| 네임스페이스 | `grand_library_updater:` | `keymaping_updater:`(목표) | `watch_m100_reader_updater:`(목표) |
-| Range · 416 · 스윕 | 있음 | 미확인 | 미확인 |
-| 서명 Secrets 이름 | 위 4개 | 미확인 | 미확인 |
+| 항목 | Grand-Library | keymaping (PR #23) |
+|---|---|---|
+| 패키지 ID | `com.toonhub.toonhub` | 미확인 |
+| app-slug | `grand-library` | 미확인 |
+| 최신 정식 태그 | `v1.23.4` (Release · APK · `.sha256` 자동 발행 확인, PR #47) | `v1.7.17` |
+| RC 태그 | 규칙만 있음 (발행한 RC 없음) | `v1.7.18-rc1` (예전 표기) |
+| 자동 릴리스 | `main` 병합 PR 제목 `[release]` → pubspec 버전 그대로 태그 · Release, 같은 태그면 건너뜀 (PR #46) | 미확인 |
+| Release 본문 | 패치노트 + `CHANGELOG.md` 같은 버전 절 + 커밋 목록 + 서명 지문 (PR #45) | 미확인 |
+| 워크플로 권한 | `contents: write`, `pull-requests: read` | 미확인 |
+| `.sha256` 짝 · 전후 검증 | 있음 | 미확인 |
+| RC → 프리릴리스 · latest 제외 | 있음 | 미확인 |
+| 8단계 · 13종 | 있음 | 미확인 |
+| 네임스페이스 | `grand_library_updater:` | `keymaping_updater:`(목표) |
+| ETag · 쿨다운 | 있음 | 미확인 |
+| Range · 416 · 스윕 | 있음 | 미확인 |
+| FileProvider `.update_files` | 있음 (aapt2 확인) | 미확인 |
+| 서명 Secrets 이름 | 3장의 4개 | 미확인 |
 
-## 6. 바꿀 때
+## 6. 남은 체크리스트
 
-- 이 문서를 바꾸는 PR은 세 저장소 모두에 영향을 주므로, 변경 항목과 저장소별 적용 계획을 함께 적어요.
+**Grand-Library**
+- [ ] 첫 RC(`vX.Y.Z-rc.N`)를 발행해서 프리릴리스 플래그와 `releases/latest` 제외를 실제로 확인
+- [ ] 저장소 변수 `ANDROID_CERT_SHA256` 등록 여부 확인 (등록하면 서명 지문이 다를 때 빌드가 실패해요)
+- [ ] 태그 보호 규칙을 켠다면 `github-actions[bot]`의 태그 푸시 허용 확인
+
+**keymaping**
+- [ ] 5장의 "미확인" 칸을 채우기 ('현재 → 목표' 차이)
+- [ ] RC 태그를 정규 표기 `vX.Y.Z-rc.N`으로 바꾸기 (예전 `-rcN`은 판별만 허용)
+- [ ] APK마다 `.sha256` 짝 + 올리기 전후 검증
+- [ ] 8단계 상태머신 · 13종 오류 코드 · `keymaping_updater:` 네임스페이스(예전 키 이전 포함)
+- [ ] ETag · 쿨다운, `.part` 이어받기 · 전역 정리, FileProvider `.update_files`
+- [ ] `[release]` PR 제목 자동 릴리스와 `permissions: contents: write`, `pull-requests: read`
+
+**추후 `release-kit` 이관** (두 저장소가 같은 도구를 쓰도록)
+- [ ] 릴리스 도구: 태그 판별 · 버전 확인 · Release 본문(`release_notes.py`), 자산 검증(`verify_release_assets.py`), 수동 `bump_patch`(`auto_release.py`)
+- [ ] 워크플로 단계: 병합 PR 제목 `[release]` 판별 · 태그 생성(중복 건너뜀), Release 발행 · 올린 뒤 검증
+- [ ] 서명 · 매니페스트 확인: 키스토어 Secrets 처리, 인증서 지문 비교, aapt2로 설치 권한 · FileProvider 확인
+- [ ] 이관한 뒤 각 저장소는 `release-kit` 버전을 고정해서 쓰고, 규약이 바뀌면 이 문서와 `release-kit`을 함께 고쳐요
+
+## 7. 바꿀 때
+
+- 이 문서를 바꾸는 PR은 적용 대상 두 저장소(Grand-Library · keymaping)에 영향을 주므로, 변경 항목과 저장소별 적용 계획을 함께 적어요. `watch-m100-reader`는 별도 트랙이라 영향 범위에 넣지 않아요.
 - 규칙을 깨는 변경(예: 네임스페이스 이름 변경)은 **MUST** 예전 키를 옮기는 코드와 함께 내요(Grand-Library의 `update.*` → `grand_library_updater:` 참고).
